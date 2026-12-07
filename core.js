@@ -1,9 +1,9 @@
 // core.js – reine Rechenlogik ohne DOM (mit jsc testbar)
-import { EXERCISES, MUSCLES, FOODS, MOTIVATION, GYM_EQUIPMENT } from './data.js';
+import { EXERCISES, MUSCLES, MUSCLE_ALIASES, BASES, CATEGORIES, EQUIPMENT, FOODS, MOTIVATION, GYM_EQUIPMENT } from './data.js';
 
-export { EXERCISES, MUSCLES, FOODS, MOTIVATION };
-export const APP_VERSION = '1.0.0';
-export const DATA_VERSION = 1;
+export { EXERCISES, MUSCLES, BASES, CATEGORIES, EQUIPMENT, FOODS, MOTIVATION };
+export const APP_VERSION = '1.1.0';
+export const DATA_VERSION = 2;
 const DAY = 86400000;
 
 /* ---------- Zahlen & Datum (Deutsch/Österreich) ---------- */
@@ -135,7 +135,27 @@ export function fmtSec(sec) {
   return `${Math.floor(sec / 60)}:${pad2(sec % 60)} min`;
 }
 
-export function fmtKg(kg) { return kg == null ? '–' : `${fmtDec(kg, 2)} kg`; }
+/* ---------- Einheiten ----------
+ * Gespeichert wird immer metrisch (kg, cm, km). Angezeigt und eingegeben wird in der gewählten Einheit.
+ */
+const LB = 0.45359237, IN = 2.54, MI = 1.609344;
+const UNITS = { weight: 'kg', length: 'cm', dist: 'km' };
+export function setUnits(u = {}) { Object.assign(UNITS, { weight: 'kg', length: 'cm', dist: 'km' }, u); }
+export function units() { return { ...UNITS }; }
+export function wU() { return UNITS.weight; }
+export function toW(kg) { return kg == null || kg === '' ? null : UNITS.weight === 'lb' ? Number(kg) / LB : Number(kg); }
+export function fromW(v) { return v == null || isNaN(v) ? null : UNITS.weight === 'lb' ? v * LB : v; }
+export function fmtW(kg, dec = 2, unit = true) { return kg == null ? '–' : `${fmtDec(toW(kg), UNITS.weight === 'lb' ? 1 : dec)}${unit ? ' ' + UNITS.weight : ''}`; }
+export function lenU() { return UNITS.length === 'in' ? 'in' : 'cm'; }
+export function toLen(cm) { return cm == null || cm === '' ? null : UNITS.length === 'in' ? Number(cm) / IN : Number(cm); }
+export function fromLen(v) { return v == null || isNaN(v) ? null : UNITS.length === 'in' ? v * IN : v; }
+export function fmtLen(cm, dec = 1, unit = true) { return cm == null ? '–' : `${fmtDec(toLen(cm), dec)}${unit ? ' ' + lenU() : ''}`; }
+export function distU() { return UNITS.dist === 'mi' ? 'mi' : 'km'; }
+export function toDist(km) { return km == null || km === '' ? null : UNITS.dist === 'mi' ? Number(km) / MI : Number(km); }
+export function fromDist(v) { return v == null || isNaN(v) ? null : UNITS.dist === 'mi' ? v * MI : v; }
+export function fmtDist(km, dec = 2, unit = true) { return km == null ? '–' : `${fmtDec(toDist(km), dec)}${unit ? ' ' + distU() : ''}`; }
+
+export function fmtKg(kg) { return fmtW(kg); }
 
 export function greeting(ts) {
   const h = new Date(ts).getHours();
@@ -333,7 +353,8 @@ export function exerciseById(id, custom = []) {
 
 export function allExercises(custom = []) { return EXERCISES.concat(custom); }
 
-export function muscleName(id) { const m = MUSCLES.find(x => x.id === id); return m ? m.name : id; }
+export function muscleName(id) { const m = MUSCLES.find(x => x.id === id); return m ? m.name : id === 'shoulders' ? 'Schultern' : id; }
+export function baseOf(ex) { return ex && ex.base ? BASES.find(b => b.id === ex.base) || null : null; }
 
 export function equipmentFor(location, homeEquipment = []) {
   return location === 'gym' ? GYM_EQUIPMENT.slice() : homeEquipment.filter(e => e !== 'machine' && e !== 'cable');
@@ -495,7 +516,20 @@ export function e1rm(kg, reps) {
   return Math.round(kg * (1 + Math.min(reps, 15) / 30) * 10) / 10;
 }
 
+/* Satzarten: ohne t = Arbeitssatz, 'w' Aufwärmen, 'd' Dropsatz, 'f' bis zum Versagen */
+export const SET_TYPES = {
+  n: { name: 'Arbeitssatz', short: '' },
+  w: { name: 'Aufwärmen', short: 'A' },
+  d: { name: 'Dropsatz', short: 'D' },
+  f: { name: 'Bis zum Versagen', short: 'V' },
+};
+
 export function doneSets(entry) { return (entry.sets || []).filter(s => s.done); }
+/** Erledigte Sätze ohne Aufwärmsätze (zählen für Volumen, Rekorde, Muskeln, Vorschläge) */
+export function workSets(entry) { return doneSets(entry).filter(s => s.t !== 'w'); }
+
+/** Eintrag in Stufen statt kg (Maschine mit Steckgewicht) */
+export function isStufe(entry) { return !!entry && entry.unit === 'stufe'; }
 
 export function setVolume(s) { return (Number(s.kg) || 0) * (Number(s.reps) || 0); }
 
@@ -503,35 +537,88 @@ export function workoutStats(w) {
   let volume = 0, sets = 0, reps = 0, km = 0, cardioSec = 0;
   for (const e of w.entries || []) {
     for (const s of doneSets(e)) {
-      sets++; volume += setVolume(s); reps += Number(s.reps) || 0;
+      sets++;
       km += Number(s.km) || 0;
       if (s.min) cardioSec += Number(s.min) * 60;
+      if (s.t === 'w') continue;
+      reps += Number(s.reps) || 0;
+      if (!isStufe(e)) volume += setVolume(s);
     }
   }
   const sec = w.end && w.start ? Math.max(0, (w.end - w.start) / 1000) : (Number(w.durationSec) || cardioSec);
   return { volume: Math.round(volume), sets, reps, km: Math.round(km * 100) / 100, sec, exercises: (w.entries || []).filter(e => doneSets(e).length).length };
 }
 
-/** Bestwerte einer Übung aus einer Liste von Trainings */
+/* ---------- Energieverbrauch (Schätzung über MET-Werte) ----------
+ * kcal = (MET − 1) × Körpergewicht × Stunden. Abgezogen wird der Ruheumsatz (MET 1),
+ * weil der schon im Grundumsatz steckt: übrig bleibt, was das Training zusätzlich verbraucht.
+ */
+const CARDIO_MET = { run: 9, treadmill: 9, walk: 3.8, bike: 7, ergometer: 6, spinning: 8, crosstrainer: 5.5, rower: 7, stairs: 8.5, swim: 6, jumprope: 11 };
+
+export function cardioMet(exId, set) {
+  const min = Number(set.min) || 0, km = Number(set.km) || 0;
+  const kmh = min && km ? km / (min / 60) : 0;
+  const stufe = Number(set.stufe) || 0;
+  if ((exId === 'run' || exId === 'treadmill') && kmh) return Math.max(6, Math.min(16, kmh * 1.02));
+  if (exId === 'walk' && kmh) return kmh < 4 ? 3 : kmh < 5.5 ? 3.8 : kmh < 6.5 ? 5 : 6.3;
+  if (exId === 'bike' && kmh) return kmh < 16 ? 4 : kmh < 19 ? 6.8 : kmh < 22 ? 8 : kmh < 26 ? 10 : 12;
+  let met = CARDIO_MET[exId] || 6;
+  // Widerstandsstufe am Gerät: Stufe 5 ≈ Durchschnitt, jede Stufe mehr oder weniger ca. 6 %
+  if (stufe) met *= Math.max(0.6, Math.min(1.6, 1 + (stufe - 5) * 0.06));
+  return met;
+}
+
+/**
+ * Geschätzte zusätzlich verbrannte kcal eines Trainings.
+ * Krafttraining: MET 5 über die Trainingsdauer (ohne Ausdauer-Minuten), ohne Dauer ca. 2,5 min pro Satz.
+ */
+export function workoutKcal(w, bodyKg = 75, custom = []) {
+  const kg = Number(bodyKg) > 0 ? Number(bodyKg) : 75;
+  let cardioH = 0, cardioKcal = 0, strengthSets = 0;
+  for (const e of w.entries || []) {
+    const ex = exerciseById(e.exId, custom);
+    for (const s of doneSets(e)) {
+      if (ex && ex.kind === 'cardio') {
+        const h = (Number(s.min) || 0) / 60;
+        cardioH += h;
+        cardioKcal += (cardioMet(e.exId, s) - 1) * kg * h;
+      } else strengthSets++;
+    }
+  }
+  let strengthH = 0;
+  if (strengthSets) {
+    const total = w.end > w.start ? (w.end - w.start) / 3600000 : 0;
+    strengthH = total > cardioH + 0.05 ? total - cardioH : strengthSets * 2.5 / 60;
+    strengthH = Math.min(strengthH, 3);
+  }
+  return Math.round(cardioKcal + (5 - 1) * kg * strengthH);
+}
+
+/** Bestwerte einer Übung aus einer Liste von Trainings (ohne Aufwärmsätze) */
 export function exerciseBests(exId, workouts) {
-  const b = { maxKg: 0, maxKgReps: 0, e1rm: 0, maxReps: 0, maxSec: 0, maxKm: 0, maxMin: 0, maxVolume: 0, sessions: 0, lastDate: null };
+  const b = { maxKg: 0, maxKgReps: 0, e1rm: 0, maxReps: 0, maxSec: 0, maxKm: 0, maxMin: 0, maxVolume: 0, maxStufe: 0, maxStufeReps: 0, maxCardioStufe: 0, sessions: 0, lastDate: null };
   for (const w of workouts) {
     for (const e of w.entries || []) {
       if (e.exId !== exId) continue;
-      const ds = doneSets(e);
+      const ds = workSets(e);
       if (!ds.length) continue;
       b.sessions++;
       b.lastDate = Math.max(b.lastDate || 0, w.start || 0);
       let vol = 0;
       for (const s of ds) {
         const kg = Number(s.kg) || 0, reps = Number(s.reps) || 0;
-        if (kg > b.maxKg || (kg === b.maxKg && kg > 0 && reps > b.maxKgReps)) { b.maxKg = kg; b.maxKgReps = reps; }
-        b.e1rm = Math.max(b.e1rm, e1rm(kg, reps));
+        if (isStufe(e)) {
+          if (kg > b.maxStufe || (kg === b.maxStufe && reps > b.maxStufeReps)) { b.maxStufe = kg; b.maxStufeReps = reps; }
+        } else {
+          if (kg > b.maxKg || (kg === b.maxKg && kg > 0 && reps > b.maxKgReps)) { b.maxKg = kg; b.maxKgReps = reps; }
+          b.e1rm = Math.max(b.e1rm, e1rm(kg, reps));
+          vol += kg * reps;
+        }
         b.maxReps = Math.max(b.maxReps, reps);
         b.maxSec = Math.max(b.maxSec, Number(s.sec) || 0);
         b.maxKm = Math.max(b.maxKm, Number(s.km) || 0);
         b.maxMin = Math.max(b.maxMin, Number(s.min) || 0);
-        vol += kg * reps;
+        b.maxCardioStufe = Math.max(b.maxCardioStufe, Number(s.stufe) || 0);
       }
       b.maxVolume = Math.max(b.maxVolume, vol);
     }
@@ -544,24 +631,26 @@ export function newRecords(workout, previous, custom = []) {
   const out = [];
   const before = previous.filter(w => w.id !== workout.id && (w.start || 0) < (workout.start || Infinity));
   for (const e of workout.entries || []) {
-    if (!doneSets(e).length) continue;
+    if (!workSets(e).length) continue;
     const ex = exerciseById(e.exId, custom);
     if (!ex) continue;
     const old = exerciseBests(e.exId, before);
     const now = exerciseBests(e.exId, [{ entries: [e], start: workout.start }]);
     if (!old.sessions) continue; // beim ersten Mal kein Rekord, sondern Startwert
     const add = (type, label, value) => out.push({ exId: e.exId, name: ex.name, type, label, value });
-    if (ex.kind === 'weight') {
-      if (now.maxKg > old.maxKg) add('kg', 'Höchstes Gewicht', `${fmtDec(now.maxKg, 2)} kg × ${now.maxKgReps}`);
-      else if (now.e1rm > old.e1rm + 0.05) add('e1rm', 'Bestes geschätztes Maximum', `${fmtDec(now.e1rm, 1)} kg`);
-      if (now.maxVolume > old.maxVolume && now.maxVolume > 0) add('volume', 'Meiste bewegte Kilos', `${fmtNum(now.maxVolume)} kg`);
+    if (ex.kind === 'weight' && isStufe(e)) {
+      if (now.maxStufe > old.maxStufe) add('stufe', 'Höchste Stufe', `Stufe ${fmtDec(now.maxStufe, 1)} × ${now.maxStufeReps}`);
+    } else if (ex.kind === 'weight') {
+      if (now.maxKg > old.maxKg) add('kg', 'Höchstes Gewicht', `${fmtW(now.maxKg)} × ${now.maxKgReps}`);
+      else if (now.e1rm > old.e1rm + 0.05) add('e1rm', 'Bestes geschätztes Maximum', fmtW(now.e1rm, 1));
+      if (now.maxVolume > old.maxVolume && now.maxVolume > 0) add('volume', 'Meiste bewegte Kilos', `${fmtNum(toW(now.maxVolume))} ${wU()}`);
     } else if (ex.kind === 'reps') {
       if (now.maxReps > old.maxReps) add('reps', 'Meiste Wiederholungen', `${now.maxReps} Wdh.`);
-      if (now.maxKg > old.maxKg) add('kg', 'Höchstes Zusatzgewicht', `${fmtDec(now.maxKg, 2)} kg`);
+      if (now.maxKg > old.maxKg) add('kg', 'Höchstes Zusatzgewicht', fmtW(now.maxKg));
     } else if (ex.kind === 'time') {
       if (now.maxSec > old.maxSec) add('sec', 'Längste Zeit', fmtSec(now.maxSec));
     } else if (ex.kind === 'cardio') {
-      if (now.maxKm > old.maxKm) add('km', 'Längste Strecke', `${fmtDec(now.maxKm, 2)} km`);
+      if (now.maxKm > old.maxKm) add('km', 'Längste Strecke', fmtDist(now.maxKm));
       else if (now.maxMin > old.maxMin) add('min', 'Längste Dauer', `${fmtNum(now.maxMin)} min`);
     }
   }
@@ -571,16 +660,17 @@ export function newRecords(workout, previous, custom = []) {
 /** Alle Rekorde pro Übung (für die Rekord-Liste) */
 export function allRecords(workouts, custom = []) {
   const ids = new Set();
-  for (const w of workouts) for (const e of w.entries || []) if (doneSets(e).length) ids.add(e.exId);
+  for (const w of workouts) for (const e of w.entries || []) if (workSets(e).length) ids.add(e.exId);
   return [...ids].map(id => {
     const ex = exerciseById(id, custom);
     const b = exerciseBests(id, workouts);
     let main = '', sub = '';
     if (!ex) return null;
-    if (ex.kind === 'weight') { main = `${fmtDec(b.maxKg, 2)} kg`; sub = `× ${b.maxKgReps} · Max. geschätzt ${fmtDec(b.e1rm, 1)} kg`; }
-    else if (ex.kind === 'reps') { main = `${b.maxReps} Wdh.`; sub = b.maxKg ? `Zusatzgewicht bis ${fmtDec(b.maxKg, 2)} kg` : ''; }
+    if (ex.kind === 'weight' && !b.maxKg && b.maxStufe) { main = `Stufe ${fmtDec(b.maxStufe, 1)}`; sub = `× ${b.maxStufeReps}`; }
+    else if (ex.kind === 'weight') { main = fmtW(b.maxKg); sub = `× ${b.maxKgReps} · Max. geschätzt ${fmtW(b.e1rm, 1)}`; }
+    else if (ex.kind === 'reps') { main = `${b.maxReps} Wdh.`; sub = b.maxKg ? `Zusatzgewicht bis ${fmtW(b.maxKg)}` : ''; }
     else if (ex.kind === 'time') { main = fmtSec(b.maxSec); }
-    else { main = b.maxKm ? `${fmtDec(b.maxKm, 2)} km` : `${fmtNum(b.maxMin)} min`; sub = b.maxKm && b.maxMin ? `längste Dauer ${fmtNum(b.maxMin)} min` : ''; }
+    else { main = b.maxKm ? fmtDist(b.maxKm) : `${fmtNum(b.maxMin)} min`; sub = b.maxKm && b.maxMin ? `längste Dauer ${fmtNum(b.maxMin)} min` : ''; }
     return { exId: id, name: ex.name, kind: ex.kind, main, sub, bests: b };
   }).filter(Boolean).sort((a, b) => (b.bests.lastDate || 0) - (a.bests.lastDate || 0));
 }
@@ -593,17 +683,17 @@ export function exerciseHistory(exId, workouts) {
     .map(w => {
       const e = w.entries.find(x => x.exId === exId);
       const b = exerciseBests(exId, [{ entries: [e], start: w.start }]);
-      return { date: w.start, workoutId: w.id, sets: doneSets(e), ...b };
+      return { date: w.start, workoutId: w.id, sets: doneSets(e), stufe: isStufe(e), ...b };
     });
 }
 
-/** Das zuletzt gemachte Training dieser Übung */
+/** Das zuletzt gemachte Training dieser Übung (Arbeitssätze, für Vorschläge) */
 export function lastEntry(exId, workouts, beforeTs = Infinity) {
   let best = null;
   for (const w of workouts) {
     if ((w.start || 0) >= beforeTs) continue;
-    const e = (w.entries || []).find(x => x.exId === exId && doneSets(x).length);
-    if (e && (!best || w.start > best.date)) best = { date: w.start, sets: doneSets(e) };
+    const e = (w.entries || []).find(x => x.exId === exId && workSets(x).length);
+    if (e && (!best || w.start > best.date)) best = { date: w.start, sets: workSets(e), all: doneSets(e), stufe: isStufe(e) };
   }
   return best;
 }
@@ -613,12 +703,14 @@ function roundTo(v, step) { return Math.round(v / step) * step; }
 /**
  * Vorschlag für das nächste Mal (fortschreitende Steigerung).
  * target: Planeintrag { sets, repsMin, repsMax, sec, min }
+ * stufe: true, wenn die Übung in Stufen statt Gewicht eingetragen wird
  */
-export function suggestNext(ex, target, workouts, beforeTs = Infinity) {
+export function suggestNext(ex, target, workouts, beforeTs = Infinity, { stufe = false } = {}) {
   const t = { sets: 3, repsMin: 8, repsMax: 12, ...(target || {}) };
-  const last = lastEntry(ex.id, workouts, beforeTs);
+  let last = lastEntry(ex.id, workouts, beforeTs);
+  if (last && ex.kind === 'weight' && last.stufe !== stufe) last = null; // Einheit gewechselt: neu beginnen
   if (!last) {
-    if (ex.kind === 'weight') return { kg: t.kg || null, reps: t.repsMin, text: `Erstes Mal: Wähle ein Gewicht, mit dem ${t.repsMin}–${t.repsMax} saubere Wiederholungen gehen.`, type: 'first' };
+    if (ex.kind === 'weight') return { kg: stufe ? null : t.kg || null, reps: t.repsMin, text: `Erstes Mal: Wähle ${stufe ? 'eine Stufe' : 'ein Gewicht'}, mit ${stufe ? 'der' : 'dem'} ${t.repsMin}–${t.repsMax} saubere Wiederholungen gehen.`, type: 'first' };
     if (ex.kind === 'time') return { sec: t.sec || 30, text: 'Erstes Mal: Halte die Position sauber.', type: 'first' };
     if (ex.kind === 'cardio') return { min: t.min || 20, text: 'Erstes Mal: Gleichmäßiges Tempo.', type: 'first' };
     return { reps: t.repsMin, text: `Erstes Mal: Ziel ${t.repsMin}–${t.repsMax} Wiederholungen.`, type: 'first' };
@@ -629,15 +721,23 @@ export function suggestNext(ex, target, workouts, beforeTs = Infinity) {
     const top = sets.filter(s => (Number(s.kg) || 0) === topKg);
     const allMax = top.length >= Math.min(t.sets, sets.length) && top.every(s => (Number(s.reps) || 0) >= t.repsMax);
     const minReps = Math.min(...top.map(s => Number(s.reps) || 0));
-    const step = weightStep(ex);
-    if (!topKg) return { kg: null, reps: t.repsMin, text: 'Trag diesmal ein Gewicht ein, dann kann ich steigern.', type: 'keep' };
-    if (allMax) return { kg: roundTo(topKg + step, step === 4 ? 2 : 0.5), reps: t.repsMin, text: `Alle Sätze mit ${t.repsMax} Wdh. geschafft: Steigere auf ${fmtDec(topKg + step, 2)} kg.`, type: 'up' };
+    // Rechnen in der angezeigten Einheit (kg, lb oder Stufe), damit glatte Werte herauskommen
+    const lb = !stufe && wU() === 'lb';
+    const disp = v => stufe ? v : toW(v);
+    const back = v => stufe ? v : fromW(v);
+    const label = v => stufe ? `Stufe ${fmtDec(v, 1)}` : fmtW(v);
+    const stepKg = weightStep(ex);
+    const step = stufe ? 1 : lb ? (stepKg >= 2.5 ? 5 : 2.5) : stepKg;
+    const grid = stufe ? 1 : lb ? 2.5 : (stepKg === 4 ? 2 : 0.5);
+    if (!topKg) return { kg: null, reps: t.repsMin, text: `Trag diesmal ${stufe ? 'eine Stufe' : 'ein Gewicht'} ein, dann kann ich steigern.`, type: 'keep' };
+    const cur = disp(topKg);
+    if (allMax) { const nx = back(roundTo(cur + step, grid)); return { kg: nx, reps: t.repsMin, text: `Alle Sätze mit ${t.repsMax} Wdh. geschafft: Steigere auf ${label(nx)}.`, type: 'up' }; }
     if (minReps < t.repsMin - 2) {
-      const lighter = Math.max(step, roundTo(topKg * 0.92, step === 4 ? 2 : step));
-      return { kg: lighter, reps: t.repsMin, text: `Letztes Mal war es zu schwer. Versuch ${fmtDec(lighter, 2)} kg mit sauberer Technik.`, type: 'down' };
+      const lighter = back(Math.max(step, roundTo(cur * 0.92, stufe ? 1 : lb ? 2.5 : (stepKg === 4 ? 2 : stepKg))));
+      return { kg: lighter, reps: t.repsMin, text: `Letztes Mal war es zu schwer. Versuch ${label(lighter)} mit sauberer Technik.`, type: 'down' };
     }
     const reps = Math.min(t.repsMax, Math.max(t.repsMin, minReps + 1));
-    return { kg: topKg, reps, text: `Gleiches Gewicht (${fmtDec(topKg, 2)} kg), Ziel: ${reps} Wdh. pro Satz.`, type: 'reps' };
+    return { kg: topKg, reps, text: `Gleich${stufe ? 'e Stufe' : 'es Gewicht'} (${label(topKg)}), Ziel: ${reps} Wdh. pro Satz.`, type: 'reps' };
   }
   if (ex.kind === 'reps') {
     const best = Math.max(...sets.map(s => Number(s.reps) || 0));
@@ -651,19 +751,20 @@ export function suggestNext(ex, target, workouts, beforeTs = Infinity) {
   }
   const km = Math.max(...sets.map(s => Number(s.km) || 0));
   const min = Math.max(...sets.map(s => Number(s.min) || 0));
-  return { min, km, text: `Letztes Mal ${min ? fmtNum(min) + ' min' : ''}${km ? ' · ' + fmtDec(km, 2) + ' km' : ''}.`, type: 'keep' };
+  const st = Math.max(...sets.map(s => Number(s.stufe) || 0));
+  return { min, km, stufe: st || null, text: `Letztes Mal ${min ? fmtNum(min) + ' min' : ''}${km ? ' · ' + fmtDist(km) : ''}${st ? ' · Stufe ' + fmtDec(st, 1) : ''}.`, type: 'keep' };
 }
 
-/** Pace in min/km */
+/** Pace in min/km bzw. min/mi */
 export function pace(min, km) {
   if (!min || !km) return null;
-  const p = min / km;
-  return `${Math.floor(p)}:${pad2(Math.round((p % 1) * 60) % 60)} min/km`;
+  const p = min / toDist(km);
+  return `${Math.floor(p)}:${pad2(Math.round((p % 1) * 60) % 60)} min/${distU()}`;
 }
 
 /* ---------- Muskelgruppen-Karte ---------- */
 
-/** Sätze pro Muskel (Hauptmuskel 1, mitbeteiligt 0,5) im Zeitraum */
+/** Sätze pro Muskel (Hauptmuskel 1, mitbeteiligt 0,5) im Zeitraum, ohne Aufwärmsätze */
 export function muscleSets(workouts, from, to, custom = []) {
   const map = Object.fromEntries(MUSCLES.map(m => [m.id, 0]));
   for (const w of workouts) {
@@ -671,13 +772,20 @@ export function muscleSets(workouts, from, to, custom = []) {
     for (const e of w.entries || []) {
       const ex = exerciseById(e.exId, custom);
       if (!ex) continue;
-      const n = ex.kind === 'cardio' ? Math.min(1, doneSets(e).length) : doneSets(e).length;
+      const n = ex.kind === 'cardio' ? Math.min(1, doneSets(e).length) : workSets(e).length;
       if (!n) continue;
-      for (const m of ex.m) map[m] = (map[m] || 0) + n;
-      for (const m of ex.s || []) map[m] = (map[m] || 0) + n * 0.5;
+      for (const m of musclesOf(ex.m)) map[m] = (map[m] || 0) + n;
+      for (const m of musclesOf(ex.s || [])) map[m] = (map[m] || 0) + n * 0.5;
     }
   }
   return map;
+}
+
+/** Alte Muskel-IDs (z. B. 'shoulders' aus Version 1.0) in neue auflösen */
+export function musclesOf(list) {
+  const out = [];
+  for (const m of list || []) for (const x of (MUSCLE_ALIASES[m] || [m])) if (!out.includes(x)) out.push(x);
+  return out;
 }
 
 /** Stufe 0–4 für die Färbung (Wochenempfehlung ca. 10–20 Sätze) */
@@ -747,31 +855,33 @@ export function heatmap(workouts, weeks = 26, now = Date.now()) {
 export const METRICS = {
   workouts: { name: 'Trainings', unit: '', agg: 'sum' },
   minutes: { name: 'Trainingszeit', unit: 'min', agg: 'sum' },
-  volume: { name: 'Bewegte Kilos', unit: 'kg', agg: 'sum' },
-  distance: { name: 'Strecke', unit: 'km', agg: 'sum', decimals: 1 },
+  volume: { name: 'Bewegte Kilos', get unit() { return wU(); }, agg: 'sum' },
+  distance: { name: 'Strecke', get unit() { return distU(); }, agg: 'sum', decimals: 1 },
+  burned: { name: 'Verbrannt (Training)', unit: 'kcal', agg: 'sum' },
   kcal: { name: 'Kalorien', unit: 'kcal', agg: 'avg' },
   protein: { name: 'Eiweiß', unit: 'g', agg: 'avg' },
-  weight: { name: 'Gewicht', unit: 'kg', agg: 'avg', decimals: 1 },
+  weight: { name: 'Gewicht', get unit() { return wU(); }, agg: 'avg', decimals: 1 },
 };
 
 /** Tageswerte einer Kennzahl: Map dayKey → Wert */
 export function dailyMetric(data, metric) {
   const map = new Map();
   const add = (k, v) => map.set(k, (map.get(k) || 0) + v);
-  if (['workouts', 'minutes', 'volume', 'distance'].includes(metric)) {
+  if (['workouts', 'minutes', 'volume', 'distance', 'burned'].includes(metric)) {
     for (const w of data.workouts) {
       const s = workoutStats(w);
       const k = dayKey(w.start);
       if (metric === 'workouts') add(k, 1);
       if (metric === 'minutes') add(k, Math.round(s.sec / 60));
-      if (metric === 'volume') add(k, s.volume);
-      if (metric === 'distance') add(k, s.km);
+      if (metric === 'volume') add(k, toW(s.volume));
+      if (metric === 'distance') add(k, toDist(s.km));
+      if (metric === 'burned') add(k, workoutKcal(w, weightOn(data.weights, k), data.customExercises));
     }
   } else if (metric === 'kcal' || metric === 'protein') {
     for (const e of data.foodLog) add(e.date, metric === 'kcal' ? (Number(e.kcal) || 0) : (Number(e.p) || 0));
   } else if (metric === 'weight') {
     const byDay = new Map();
-    for (const w of data.weights) byDay.set(w.date, w.kg); // letzter Eintrag des Tages
+    for (const w of data.weights) byDay.set(w.date, toW(w.kg)); // letzter Eintrag des Tages
     return byDay;
   }
   return map;
@@ -910,6 +1020,20 @@ export function latestWeight(weights) {
   return weights.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.at || 0) - (b.at || 0)).pop();
 }
 
+/** Körpergewicht an einem Tag (letzter Eintrag bis dahin, sonst der erste danach, sonst 75 kg) */
+export function weightOn(weights, key) {
+  const sorted = (weights || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+  let w = null;
+  for (const x of sorted) { if (x.date <= key) w = x; else break; }
+  return (w || sorted[0] || { kg: 75 }).kg;
+}
+
+/** Zusätzlich verbrannte kcal durch Training an einem Tag */
+export function burnedOn(data, key) {
+  const kg = weightOn(data.weights, key);
+  return data.workouts.filter(w => dayKey(w.start) === key).reduce((n, w) => n + workoutKcal(w, kg, data.customExercises), 0);
+}
+
 export function latestMeasure(measures, key) {
   const list = measures.filter(m => m[key] != null && m[key] !== '').sort((a, b) => a.date.localeCompare(b.date));
   return list.length ? { value: Number(list[list.length - 1][key]), date: list[list.length - 1].date } : null;
@@ -940,11 +1064,22 @@ export function goalProgress(goal, current, now = Date.now()) {
 }
 
 export function goalTitle(goal, custom = []) {
-  if (goal.kind === 'measure') { const m = MEASURES.find(x => x.id === goal.key); return `${m ? m.name : 'Maß'}: ${fmtDec(goal.target, 1)} cm`; }
-  if (goal.kind === 'lift') { const ex = exerciseById(goal.exId, custom); return `${ex ? ex.name : 'Übung'}: ${fmtDec(goal.target, 2)} kg`; }
+  const u = goalUnit(goal);
+  const v = fmtDec(u.to(goal.target), goal.kind === 'lift' ? 2 : 1);
+  if (goal.kind === 'measure') { const m = MEASURES.find(x => x.id === goal.key); return `${m ? m.name : 'Maß'}: ${v} ${u.unit}`; }
+  if (goal.kind === 'lift') { const ex = exerciseById(goal.exId, custom); return `${ex ? ex.name : 'Übung'}: ${v} ${u.unit}`; }
   if (goal.kind === 'weekly') return `${goal.target} Trainings pro Woche`;
-  if (goal.kind === 'bodyfat') return `Körperfett: ${fmtDec(goal.target, 1)} %`;
-  return `Zielgewicht: ${fmtDec(goal.target, 1)} kg`;
+  if (goal.kind === 'bodyfat') return `Körperfett: ${v} %`;
+  return `Zielgewicht: ${v} ${u.unit}`;
+}
+
+/** Anzeige-Einheit eines Ziels: to (gespeichert → Anzeige), from (Eingabe → gespeichert) */
+export function goalUnit(goal) {
+  const id = x => x;
+  if (goal.kind === 'weight' || goal.kind === 'lift') return { unit: wU(), to: x => x == null ? x : toW(x), from: x => x == null ? x : fromW(x) };
+  if (goal.kind === 'measure') return { unit: lenU(), to: x => x == null ? x : toLen(x), from: x => x == null ? x : fromLen(x) };
+  if (goal.kind === 'bodyfat') return { unit: '%', to: id, from: id };
+  return { unit: '', to: id, from: id };
 }
 
 /* ---------- Abzeichen ---------- */
@@ -1132,6 +1267,7 @@ export function defaultSettings() {
     theme: 'system', palette: 'energy', pastel: false, iconStroke: 'normal',
     weeklyGoal: 3, pinHash: null, pinSalt: null,
     lastBackup: null, seenChangesVersion: null, introDone: false,
+    units: { weight: 'kg', length: 'cm', dist: 'km' }, addTrainingKcal: false,
   };
 }
 
@@ -1148,7 +1284,7 @@ export function emptyData() {
     customFoods: [], favFoods: [], hiddenFoods: [], foodLog: [], mealPhotos: [],
     customExercises: [], plans: [], activePlan: null,
     workouts: [], activeWorkout: null,
-    goals: [],
+    goals: [], exUnits: {},
   };
 }
 
@@ -1161,6 +1297,9 @@ export function migrate(raw) {
   for (const k of ARRAYS) data[k] = Array.isArray(raw[k]) ? raw[k] : [];
   data.settings = Object.assign(base.settings, raw.settings || {});
   data.profile = Object.assign(base.profile, raw.profile || {});
+  data.settings.units = Object.assign(defaultSettings().units, (raw.settings && raw.settings.units) || {});
+  data.exUnits = raw.exUnits && typeof raw.exUnits === 'object' ? raw.exUnits : {};
+  for (const ex of data.customExercises) { ex.m = musclesOf(ex.m); ex.s = musclesOf(ex.s); }
   data.activePlan = data.plans.some(p => p.id === raw.activePlan) ? raw.activePlan : (data.plans[0] ? data.plans[0].id : null);
   data.activeWorkout = raw.activeWorkout && typeof raw.activeWorkout === 'object' ? raw.activeWorkout : null;
   for (const w of data.weights) w.kg = Number(w.kg) || 0;
@@ -1201,6 +1340,16 @@ export function tsForKey(key, now = Date.now()) {
 /* ---------- Was ist neu ---------- */
 
 export const CHANGELOG = [
+  { version: '1.1.0', items: [
+    'Über 170 Übungen, sortiert nach Grundübung und Variante (z. B. Seitheben → Kurzhantel, Kabelzug, Maschine).',
+    'Tipp auf eine Übung zeigt Start- und Endposition, die Bewegung und die trainierten Muskeln.',
+    'Freies Training: Die Uhr startet erst, wenn du auf „Uhr starten“ tippst oder den ersten Satz abhakst.',
+    'Satzarten: Aufwärmen, Dropsatz und bis zum Versagen. Aufwärmsätze zählen nicht zu Rekorden.',
+    'Geräte mit Steckgewicht in Stufen eintragen, Ausdauergeräte mit Widerstandsstufe.',
+    'Einheiten umstellbar: kg oder lb, cm oder Zoll, km oder Meilen (unter Mehr).',
+    'Geschätzte verbrannte Kalorien pro Training, auf Wunsch zum Tagesziel dazugerechnet.',
+    'Genauere Muskelkarte mit 20 Muskelgruppen.',
+  ] },
   { version: '1.0.0', items: ['Willkommen bei Giggness!'] },
 ];
 

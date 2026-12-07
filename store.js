@@ -1,5 +1,5 @@
 // store.js – Daten in localStorage (JSON), Fotos in IndexedDB, Backup
-import { migrate, emptyData, uid, validateBackup, APP_VERSION, dayKey } from './core.js';
+import { migrate, emptyData, uid, validateBackup, APP_VERSION, dayKey, setUnits } from './core.js';
 
 const KEY = 'giggness.v1';
 let data = null;
@@ -13,12 +13,14 @@ export function load() {
     console.error(e);
     data = emptyData();
   }
+  setUnits(data.settings.units);
   return data;
 }
 
 export function get() { return data || load(); }
 
 export function save({ silent = false } = {}) {
+  setUnits(data.settings.units);
   try {
     localStorage.setItem(KEY, JSON.stringify(data));
   } catch (e) {

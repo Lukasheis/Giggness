@@ -3,6 +3,7 @@ import * as store from './store.js';
 import {
   dayKey, keyToTs, fmtNum, fmtDec, fmtDate, parseNum, uid, ACTIVITY, GOALS, energy, latestWeight, bmi, GOAL_KINDS, MEASURES, goalCurrent,
   goalProgress, goalTitle, exerciseById, EXERCISES, workoutStats, sumNutrients, tsForKey, MEALS, relDay, fmtDuration,
+  fmtW, wU, toW, fromW, lenU, toLen, fromLen, distU, fromDist, goalUnit, burnedOn,
 } from './core.js';
 import { icon } from './icons.js';
 import { esc, openSheet, closeSheet, sheetHead, segmented, toggle, toast, confirmDialog, numField, confetti } from './ui.js';
@@ -58,7 +59,8 @@ export function profileSheet() {
   const w = latestWeight(d.weights);
   let kg = w ? w.kg : null;
   let override = !!p.kcalOverride;
-  const rates = () => p.goal === 'lose' ? [[0.25, '0,25 kg'], [0.5, '0,5 kg'], [0.75, '0,75 kg']] : [[0.25, '0,25 kg'], [0.5, '0,5 kg']];
+  const rl = v => fmtW(v, 2);
+  const rates = () => p.goal === 'lose' ? [[0.25, rl(0.25)], [0.5, rl(0.5)], [0.75, rl(0.75)]] : [[0.25, rl(0.25)], [0.5, rl(0.5)]];
   const result = () => {
     const en = kg ? energy(p, kg) : null;
     if (!en) return '<p class="hint">Für die Berechnung braucht es Geburtsdatum, Größe und Gewicht.</p>';
@@ -81,9 +83,9 @@ export function profileSheet() {
       ${segmented('sex', [['m', 'Mann'], ['f', 'Frau']], p.sex)}
       <div class="row2">
         <div><label class="lbl" for="pf-birth">Geburtsdatum</label><input id="pf-birth" class="input" type="date" value="${esc(p.birth || '')}" max="${dayKey(Date.now())}"></div>
-        <div><label class="lbl" for="pf-height">Größe</label>${numField('pf-height', p.height, { unit: 'cm', decimal: false })}</div>
+        <div><label class="lbl" for="pf-height">Größe</label>${numField('pf-height', p.height != null ? Math.round(toLen(p.height) * (lenU() === 'in' ? 10 : 1)) / (lenU() === 'in' ? 10 : 1) : null, { unit: lenU(), decimal: lenU() === 'in' })}</div>
       </div>
-      <label class="lbl" for="pf-kg">Aktuelles Gewicht</label>${numField('pf-kg', kg, { unit: 'kg' })}
+      <label class="lbl" for="pf-kg">Aktuelles Gewicht</label>${numField('pf-kg', kg != null ? Math.round(toW(kg) * 10) / 10 : null, { unit: wU() })}
       <label class="lbl">Wie aktiv bist du?</label>
       <div class="picks">${ACTIVITY.map(a => `<button class="pick ${Number(p.activity) === a.id ? 'on' : ''}" data-act-lvl="${a.id}"><span class="pick-txt"><strong>${a.name}</strong><small>${a.desc}</small></span><span class="pick-check">${icon('check')}</span></button>`).join('')}</div>
       <label class="lbl">Dein Ziel</label>
@@ -102,8 +104,8 @@ export function profileSheet() {
       const read = () => {
         p.name = root.querySelector('#pf-name').value.trim();
         p.birth = root.querySelector('#pf-birth').value;
-        const h = parseNum(root.querySelector('#pf-height').value); p.height = isNaN(h) ? null : h;
-        const k = parseNum(root.querySelector('#pf-kg').value); kg = isNaN(k) || k <= 0 ? null : k;
+        const h = parseNum(root.querySelector('#pf-height').value); p.height = isNaN(h) ? null : Math.round(fromLen(h) * 10) / 10;
+        const k = parseNum(root.querySelector('#pf-kg').value); kg = isNaN(k) || k <= 0 ? null : Math.round(fromW(k) * 100) / 100;
         const ov = parseNum(root.querySelector('#pf-ov').value); p.kcalOverride = override && !isNaN(ov) && ov > 0 ? Math.round(ov) : null;
       };
       root.querySelectorAll('input').forEach(i => i.addEventListener('input', () => { read(); refresh(); }));
@@ -154,10 +156,10 @@ export function goalSheet(id = null) {
   const d = store.get();
   const ex = id ? d.goals.find(g => g.id === id) : null;
   const g = ex ? { ...ex } : { kind: 'weight', target: null, start: null, deadline: '', key: 'waist', exId: null };
-  const unitOf = () => g.kind === 'weekly' ? 'Trainings' : g.kind === 'bodyfat' ? '%' : g.kind === 'measure' ? 'cm' : 'kg';
+  const unitOf = () => g.kind === 'weekly' ? 'Trainings' : goalUnit(g).unit;
   const curText = () => {
     const c = goalCurrent(g, store.get());
-    return c == null ? 'Noch kein aktueller Wert' : `Aktuell: ${fmtDec(c, 1)} ${unitOf()}`;
+    return c == null ? 'Noch kein aktueller Wert' : `Aktuell: ${fmtDec(goalUnit(g).to(c), 1)} ${unitOf()}`;
   };
   openSheet(`
     ${sheetHead(ex ? 'Ziel bearbeiten' : 'Neues Ziel', { action: 'x', actionLabel: 'Sichern' })}
@@ -169,7 +171,7 @@ export function goalSheet(id = null) {
       <div id="g-lift" ${g.kind === 'lift' ? '' : 'hidden'}><label class="lbl">Übung</label>
         <button class="btn tonal" data-s="pickex" id="g-ex">${icon('dumbbell')}<span>${esc(g.exId ? (exerciseById(g.exId, d.customExercises) || {}).name : 'Übung wählen')}</span></button></div>
       <label class="lbl" for="g-target">Zielwert</label>
-      <div id="g-target-box">${numField('g-target', g.target, { unit: unitOf() })}</div>
+      <div id="g-target-box">${numField('g-target', g.target != null ? Math.round(goalUnit(g).to(g.target) * 10) / 10 : null, { unit: unitOf() })}</div>
       <p class="hint" id="g-cur">${esc(curText())}</p>
       <div id="g-dl-box" ${g.kind === 'weekly' ? 'hidden' : ''}><label class="lbl" for="g-dl">Bis wann? <small>(optional)</small></label>
         <input id="g-dl" class="input" type="date" value="${esc(g.deadline || '')}" min="${dayKey(Date.now())}"></div>
@@ -202,7 +204,7 @@ export function goalSheet(id = null) {
         const t = parseNum(root.querySelector('#g-target').value);
         if (isNaN(t) || t <= 0) { toast('Bitte einen Zielwert eingeben', { icon: 'info' }); return; }
         if (g.kind === 'lift' && !g.exId) { toast('Bitte eine Übung wählen', { icon: 'info' }); return; }
-        g.target = t;
+        g.target = Math.round(goalUnit(g).from(t) * 100) / 100;
         g.deadline = root.querySelector('#g-dl').value || null;
         const kindChanged = ex && (ex.kind !== g.kind || ex.key !== g.key || ex.exId !== g.exId);
         if (!ex || kindChanged || g.start == null) {
@@ -243,7 +245,7 @@ export function activitySheet() {
       <input id="ac-date" class="input" type="date" value="${dayKey(Date.now())}" max="${dayKey(Date.now())}">
       <div class="row2">
         <div><label class="lbl" for="ac-min">Dauer</label>${numField('ac-min', '', { unit: 'min', decimal: false, placeholder: '30' })}</div>
-        <div><label class="lbl" for="ac-km">Strecke <small>(optional)</small></label>${numField('ac-km', '', { unit: 'km', placeholder: '5,0' })}</div>
+        <div><label class="lbl" for="ac-km">Strecke <small>(optional)</small></label>${numField('ac-km', '', { unit: distU(), placeholder: '5,0' })}</div>
       </div>
       <label class="lbl" for="ac-note">Notiz <small>(optional)</small></label>
       <input id="ac-note" class="input" placeholder="z. B. Donauinsel-Runde">
@@ -262,7 +264,7 @@ export function activitySheet() {
         const ex = exerciseById(exId);
         store.add('workouts', {
           start: end - min * 60000, end, name: ex.name, planId: null, dayId: null, note: root.querySelector('#ac-note').value.trim(),
-          entries: [{ exId, sets: [{ min, km: isNaN(km) ? null : km, done: true }] }], prCount: 0,
+          entries: [{ exId, sets: [{ min, km: isNaN(km) ? null : Math.round(fromDist(km) * 1000) / 1000, done: true }] }], prCount: 0,
         });
         closeSheet(entry);
         toast(`${ex.name} gespeichert`);
@@ -288,7 +290,7 @@ export function daySheet(key) {
       <label class="lbl">Ernährung</label>
       ${food.length ? `<div class="eb-macros day"><span><b>${fmtNum(n.kcal)}</b>kcal</span><span><b>${fmtNum(n.p)} g</b>Eiweiß</span><span><b>${fmtNum(n.c)} g</b>Kohlenh.</span><span><b>${fmtNum(n.f)} g</b>Fett</span></div>
         <button class="link small" data-s="food">${icon('food')}Einträge ansehen</button>` : '<p class="hint">Nichts eingetragen.</p>'}
-      ${wt ? `<label class="lbl">Gewicht</label><p>${fmtDec(wt.kg, 1)} kg</p>` : ''}
+      ${wt ? `<label class="lbl">Gewicht</label><p>${fmtW(wt.kg, 1)}</p>` : ''}
     </div>`, {
     onMount(root, entry) {
       root.addEventListener('click', async e => {

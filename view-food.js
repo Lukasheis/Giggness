@@ -2,7 +2,7 @@
 import * as store from './store.js';
 import {
   dayKey, shiftKey, relDay, fmtNum, fmtDec, parseNum, MEALS, mealForTime, nutrientsFor, sumNutrients, searchFoods, recentFoodIds,
-  allFoods, foodById, FOODS, energy, latestWeight, kcalFromMacros, uid, logStreak,
+  allFoods, foodById, FOODS, energy, latestWeight, kcalFromMacros, uid, logStreak, burnedOn,
 } from './core.js';
 import { icon } from './icons.js';
 import { esc, A, moreBtn, openSheet, closeSheet, sheetHead, segmented, toggle, toast, confirmDialog, pickFile, progressBar, numField, hydratePhotos } from './ui.js';
@@ -23,7 +23,9 @@ VIEWS.food = {
     const total = sumNutrients(entries);
     const w = latestWeight(d.weights);
     const en = w ? energy(d.profile, w.kg, now) : null;
-    const target = d.profile.kcalOverride || (en && en.target) || null;
+    const burned = burnedOn(d, foodDay);
+    const baseTarget = d.profile.kcalOverride || (en && en.target) || null;
+    const target = baseTarget && d.settings.addTrainingKcal ? baseTarget + burned : baseTarget;
     const isToday = foodDay === dayKey(now);
     const streak = logStreak(d.foodLog, now);
 
@@ -48,6 +50,7 @@ VIEWS.food = {
           ${macroRow('Kohlenhydrate', total.c, en && en.carbs, 'c')}
           ${macroRow('Fett', total.f, en && en.fat, 'f')}
         </div>
+        ${burned ? `<p class="burn-line">${icon('flame')}Training: ≈ ${fmtNum(burned)} kcal verbrannt${d.settings.addTrainingKcal && baseTarget ? `, Ziel um ${fmtNum(burned)} kcal erhöht` : ''}</p>` : ''}
       </div>
     </section>
 

@@ -45,6 +45,18 @@ VIEWS.more = {
         ${segmented('iconStroke', [['thin', 'Fein'], ['normal', 'Normal'], ['bold', 'Kräftig']], s.iconStroke)}</div>
     </section>
 
+    <h2 class="group-title">Einheiten & Training</h2>
+    <section class="card group">
+      <div class="g-row col"><span class="g-lbl">${icon('weight')}Gewicht</span>
+        ${segmented('u-weight', [['kg', 'Kilogramm (kg)'], ['lb', 'Pfund (lb)']], (s.units || {}).weight || 'kg')}</div>
+      <div class="g-row col"><span class="g-lbl">${icon('body')}Körpermaße und Größe</span>
+        ${segmented('u-length', [['cm', 'Zentimeter'], ['in', 'Zoll (in)']], (s.units || {}).length || 'cm')}</div>
+      <div class="g-row col"><span class="g-lbl">${icon('route')}Strecke</span>
+        ${segmented('u-dist', [['km', 'Kilometer'], ['mi', 'Meilen']], (s.units || {}).dist || 'km')}</div>
+      <div class="g-row"><span class="g-lbl">${icon('flame')}Trainings-kcal zum Tagesziel dazurechnen</span>${toggle('addTrainingKcal', !!s.addTrainingKcal)}</div>
+      <p class="g-note">Alles wird intern in kg, cm und km gespeichert. Du kannst jederzeit umschalten, ohne dass Daten verloren gehen. Ist der Schalter aus, siehst du die verbrannten Kalorien nur als Info. Ist er an, darfst du an Trainingstagen entsprechend mehr essen. Die Werte sind Schätzungen.</p>
+    </section>
+
     <h2 class="group-title">Körperbilder</h2>
     <section class="card group">
       <p class="g-note">Deine Körperbilder sind mit einer 4-stelligen PIN geschützt. Sie sperren sich wieder, sobald du die App verlässt.</p>
@@ -76,6 +88,7 @@ VIEWS.more = {
     root.addEventListener('segchange', e => {
       const { name, value } = e.detail;
       if (name === 'theme' || name === 'iconStroke') { store.setSetting(name, value); applyTheme(store.get().settings); }
+      if (name.startsWith('u-')) { const k = name.slice(2); store.update(d => { d.settings.units = { ...(d.settings.units || {}), [k]: value }; }); toast('Einheit geändert'); }
     });
     root.addEventListener('togglechange', e => {
       const { name, on } = e.detail;

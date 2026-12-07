@@ -102,60 +102,60 @@ export function heatmapSvg(hm, { cell = 11, gap = 3 } = {}) {
     <div class="chart-tip" hidden></div></div>`;
 }
 
-/* ---------- Muskelkarte (vorne und hinten) ---------- */
+/* ---------- Muskelkarte (vorne und hinten, 20 Muskelgruppen) ---------- */
+// Formen für die rechte Körperhälfte (x relativ zur Mitte), die linke wird gespiegelt
+const BODY_HALF = 'M0 28 L6 28 L7 34 Q16 35 24 38 Q32 40 34 50 L35 64 Q37 72 38 80 L41 96 Q42 104 41 110 Q42 116 39 121 Q36 123 35 118 L34 110 Q32 98 30 86 L28 77 Q27 70 25 62 L23 72 Q22 86 21 94 Q24 102 23 110 Q23 130 20 150 Q19 160 19 166 Q21 178 18 192 L16 200 Q19 205 16 208 L5 208 L5 200 Q4 186 5 168 L4 160 Q3 140 3 121 Q2 115 0 113 Z';
 
-const E = (m, cx, cy, rx, ry, rot = 0) => ({ m, s: `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"${rot ? ` transform="rotate(${rot} ${cx} ${cy})"` : ''}/>` });
-const R = (m, x, y, w, h, r) => ({ m, s: `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/>` });
+const MM_FRONT = {
+  traps: ['M6 30 Q12 34 20 37 Q12 38 7 36 Z'],
+  frontDelts: ['M23 39 Q30 40 32 47 Q30 54 27 57 Q24 50 22 42 Z'],
+  sideDelts: ['M31 42 Q35 47 34 57 Q32 52 31 48 Z'],
+  chest: ['M2 40 Q12 37 22 41 Q25 47 23 54 Q14 60 2 56 Z'],
+  biceps: ['M26 60 Q31 60 33 66 Q34 74 31 78 Q27 76 26 68 Z'],
+  forearms: ['M30 82 Q36 84 39 94 Q40 104 39 108 Q35 106 33 96 Q30 88 30 82 Z'],
+  abs: ['M2 59 L10 60 L10 70 L2 70 Z', 'M2 72 L10 72 L10 82 L2 82 Z', 'M2 84 L10 84 L10 96 Q7 102 2 104 Z'],
+  obliques: ['M12.5 62 Q19 64 21.5 72 Q22 85 20 94 Q15 92 12.5 84 Z'],
+  hipFlexors: ['M10 100 Q16 101 20 106 Q15 112 9 113 Z'],
+  abductors: ['M21 104 Q24 110 23 122 Q21 116 19.5 110 Z'],
+  adductors: ['M3 117 Q7 118 8.5 130 Q8.5 140 6 147 Q4 136 3 124 Z'],
+  quads: ['M8 116 Q15 111 21 118 Q21 140 18 158 Q12 163 8.5 157 Q10 136 8 116 Z'],
+  calves: ['M16.5 169 Q21 176 19 189 Q17 190 15.5 184 Z', 'M6 170 Q9 174 8.5 186 Q6 186 5.2 178 Z'],
+};
+const MM_BACK = {
+  traps: ['M0 30 L6 29 Q14 33 22 38 Q14 44 9 56 L0 72 Z'],
+  rearDelts: ['M24 39 Q31 41 33 49 Q30 54 26 55 Q24 47 22 43 Z'],
+  sideDelts: ['M31.5 43 Q35 48 34 57 Q32 53 31 48 Z'],
+  upperBack: ['M10 44 Q18 42 22.5 46 Q24 54 20 60 Q14 60 10 57 Z'],
+  lats: ['M9 60 Q18 61 23.5 58 Q23.5 72 21.5 85 Q14 92 8 97 Q9 80 9 60 Z'],
+  lowerBack: ['M1 74 Q5 74 7 80 L7 102 Q4 104 1 104 Z'],
+  triceps: ['M26 58 Q32 58 34 66 Q35 74 32 78 Q27 74 26 66 Z'],
+  forearms: ['M30 82 Q36 84 39 94 Q40 104 39 108 Q35 106 33 96 Q30 88 30 82 Z'],
+  abductors: ['M17 101 Q22 102 23 109 Q19 108 15 106 Z'],
+  glutes: ['M2 106 Q13 103 21.5 111 Q23.5 121 18 126 Q8 129 2 123 Z'],
+  hamstrings: ['M4.5 129 Q12 127 20 129 Q20 146 17 160 Q12 163 8 160 Q5 146 4.5 129 Z'],
+  calves: ['M6 166 Q12 162 19 168 Q21 180 17 190 Q11 193 7 188 Q5 178 6 166 Z'],
+};
 
 function silhouette(cx) {
   return `<g class="mm-base">
-    <circle cx="${cx}" cy="17" r="11"/>
-    <rect x="${cx - 5}" y="26" width="10" height="9" rx="3"/>
-    <path d="M${cx - 26} 38 Q${cx} 32 ${cx + 26} 38 L${cx + 22} 104 Q${cx} 110 ${cx - 22} 104 Z"/>
-    <rect x="${cx - 38}" y="40" width="12" height="40" rx="6" transform="rotate(8 ${cx - 32} 40)"/>
-    <rect x="${cx + 26}" y="40" width="12" height="40" rx="6" transform="rotate(-8 ${cx + 32} 40)"/>
-    <rect x="${cx - 42}" y="78" width="10" height="34" rx="5" transform="rotate(6 ${cx - 37} 78)"/>
-    <rect x="${cx + 32}" y="78" width="10" height="34" rx="5" transform="rotate(-6 ${cx + 37} 78)"/>
-    <rect x="${cx - 21}" y="100" width="19" height="62" rx="9"/>
-    <rect x="${cx + 2}" y="100" width="19" height="62" rx="9"/>
-    <rect x="${cx - 18}" y="160" width="14" height="46" rx="7"/>
-    <rect x="${cx + 4}" y="160" width="14" height="46" rx="7"/>
+    <ellipse cx="${cx}" cy="15" rx="9.5" ry="11.5"/>
+    <path transform="translate(${cx} 0)" d="${BODY_HALF}"/><path transform="translate(${cx} 0) scale(-1 1)" d="${BODY_HALF}"/>
+    <rect x="${cx - 1}" y="28" width="2" height="86" class="mm-seam"/>
   </g>`;
 }
 
-const FRONT = cx => [
-  E('shoulders', cx - 26, 45, 8, 7.5, -20), E('shoulders', cx + 26, 45, 8, 7.5, 20),
-  E('chest', cx - 9.5, 52, 9.5, 8), E('chest', cx + 9.5, 52, 9.5, 8),
-  E('biceps', cx - 31, 64, 5.5, 11, 8), E('biceps', cx + 31, 64, 5.5, 11, -8),
-  E('forearms', cx - 36, 92, 4.5, 12, 6), E('forearms', cx + 36, 92, 4.5, 12, -6),
-  R('abs', cx - 7.5, 63, 15, 34, 5),
-  E('obliques', cx - 15.5, 80, 4.5, 13), E('obliques', cx + 15.5, 80, 4.5, 13),
-  E('quads', cx - 11.5, 128, 8.5, 22), E('quads', cx + 11.5, 128, 8.5, 22),
-  E('calves', cx - 11, 180, 5, 15), E('calves', cx + 11, 180, 5, 15),
-];
-const BACK = cx => [
-  E('traps', cx, 40, 15, 7),
-  E('shoulders', cx - 26, 46, 8, 7.5, -20), E('shoulders', cx + 26, 46, 8, 7.5, 20),
-  E('lats', cx - 12, 66, 9, 16, 10), E('lats', cx + 12, 66, 9, 16, -10),
-  R('lowerBack', cx - 8, 84, 16, 16, 5),
-  E('triceps', cx - 31, 64, 5.5, 11, 8), E('triceps', cx + 31, 64, 5.5, 11, -8),
-  E('forearms', cx - 36, 92, 4.5, 12, 6), E('forearms', cx + 36, 92, 4.5, 12, -6),
-  E('glutes', cx - 10, 111, 10, 9), E('glutes', cx + 10, 111, 10, 9),
-  E('hamstrings', cx - 11.5, 140, 8, 19), E('hamstrings', cx + 11.5, 140, 8, 19),
-  E('calves', cx - 11, 178, 6.5, 15), E('calves', cx + 11, 178, 6.5, 15),
-];
-
 /** sets: { muscleId: Sätze } · days: Länge des Zeitraums */
 export function muscleMap(sets, days = 7) {
-  const part = list => list.map(p => {
-    const v = sets[p.m] || 0;
-    const tip = `${muscleName(p.m)}: ${fmtDec(v, 1)} Sätze`;
-    return `<g class="mm l${muscleLevel(v, days)}" data-tip="${esc(tip)}" data-m="${p.m}">${p.s}</g>`;
+  const part = (shapes, cx) => Object.entries(shapes).map(([m, ds]) => {
+    const v = sets[m] || 0;
+    const tip = `${muscleName(m)}: ${fmtDec(v, 1)} Sätze`;
+    const p = ds.map(d => `<path d="${d}"/>`).join('');
+    return `<g class="mm l${muscleLevel(v, days)}" data-tip="${esc(tip)}" data-m="${m}"><g transform="translate(${cx} 0)">${p}</g><g transform="translate(${cx} 0) scale(-1 1)">${p}</g></g>`;
   }).join('');
-  return `<div class="muscle-map"><svg viewBox="0 0 240 212" width="100%">
-    ${silhouette(60)}${part(FRONT(60))}
-    ${silhouette(180)}${part(BACK(180))}
-    <text x="60" y="211" class="mm-lbl" text-anchor="middle">vorne</text><text x="180" y="211" class="mm-lbl" text-anchor="middle">hinten</text>
+  return `<div class="muscle-map"><svg viewBox="0 0 240 222" width="100%">
+    ${silhouette(60)}${part(MM_FRONT, 60)}
+    ${silhouette(180)}${part(MM_BACK, 180)}
+    <text x="60" y="220" class="mm-lbl" text-anchor="middle">vorne</text><text x="180" y="220" class="mm-lbl" text-anchor="middle">hinten</text>
   </svg>
   <div class="hm-legend"><span>nicht trainiert</span>${[0, 1, 2, 3, 4].map(l => `<i class="mm-key l${l}"></i>`).join('')}<span>viel</span></div>
   <div class="chart-tip" hidden></div></div>`;

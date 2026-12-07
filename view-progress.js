@@ -4,7 +4,7 @@ import {
   plural,
   fmtNum, fmtDec, fmtDate, fmtDuration, keyToTs, dayKey, METRICS, statSeries, shiftAnchor, heatmap, muscleSets, dayStreak, weekStreak,
   latestWeight, energy, MEASURES, latestMeasure, lifetimeStats, badges, allRecords, weekReview, startOfWeek, addDays, isoWeek, MONTHS,
-  GOALS, muscleName,
+  GOALS, muscleName, fmtW, wU, toW, toLen, lenU, fmtDist,
 } from './core.js';
 import { icon } from './icons.js';
 import { esc, A, moreBtn, segmented, emptyState } from './ui.js';
@@ -131,7 +131,7 @@ function bodyHtml(d) {
   const en = w ? energy(d.profile, w.kg) : null;
   const ws = d.weights.slice().sort((a, b) => a.date.localeCompare(b.date));
   const cut = st.wRange ? Date.now() - st.wRange * 86400000 : 0;
-  const pts = ws.filter(x => keyToTs(x.date) >= cut).map(x => ({ x: keyToTs(x.date), y: x.kg }));
+  const pts = ws.filter(x => keyToTs(x.date) >= cut).map(x => ({ x: keyToTs(x.date), y: toW(x.kg) }));
   // Gleitender 7-Tage-Mittelwert
   const trend = pts.map(p => { const win = pts.filter(q => q.x <= p.x && q.x > p.x - 7 * 86400000); return { x: p.x, y: win.reduce((s, q) => s + q.y, 0) / win.length }; });
   const goal = d.goals.find(g => g.kind === 'weight' && !g.doneAt);
@@ -140,12 +140,12 @@ function bodyHtml(d) {
   return `
   <section class="card">
     <div class="card-head"><h3>Gewicht</h3><button class="btn tonal sm" data-act="addWeight">${icon('plus')}Eintragen</button></div>
-    ${w ? `<div class="big-stat"><strong>${fmtDec(w.kg, 1)}<em> kg</em></strong>
-      ${first && first !== ws[ws.length - 1] ? `<span class="${w.kg - first.kg <= 0 ? 'down' : 'up'}">${w.kg - first.kg > 0 ? '+' : '−'}${fmtDec(Math.abs(w.kg - first.kg), 1)} kg seit ${fmtDate(keyToTs(first.date), { year: false })}</span>` : ''}</div>
+    ${w ? `<div class="big-stat"><strong>${fmtW(w.kg, 1, false)}<em> ${wU()}</em></strong>
+      ${first && first !== ws[ws.length - 1] ? `<span class="${w.kg - first.kg <= 0 ? 'down' : 'up'}">${w.kg - first.kg > 0 ? '+' : '−'}${fmtW(Math.abs(w.kg - first.kg), 1)} seit ${fmtDate(keyToTs(first.date), { year: false })}</span>` : ''}</div>
       ${segmented('wrange', [[30, '30 T'], [90, '90 T'], [365, '1 Jahr'], [0, 'Alles']], st.wRange)}
-      ${pts.length ? lineChart(pts, { trend: pts.length > 3 ? trend : null, unit: 'kg', goal: goal ? goal.target : null }) : '<p class="hint">Keine Einträge in diesem Zeitraum.</p>'}
+      ${pts.length ? lineChart(pts, { trend: pts.length > 3 ? trend : null, unit: wU(), goal: goal ? toW(goal.target) : null }) : '<p class="hint">Keine Einträge in diesem Zeitraum.</p>'}
       ${pts.length > 3 ? '<p class="hint">Dünne Linie: Tageswerte · dicke Linie: 7-Tage-Durchschnitt (glättet Schwankungen durch Wasser und Essen).</p>' : ''}
-      <details class="hist"><summary>Alle Einträge (${ws.length})</summary>${ws.slice().reverse().map(x => `<button class="g-row link-row" data-act="editWeight" data-id="${x.id}"><span class="g-lbl">${fmtDate(keyToTs(x.date), { weekday: true })}</span><span class="g-val">${fmtDec(x.kg, 1)} kg${icon('edit')}</span></button>`).join('')}</details>`
+      <details class="hist"><summary>Alle Einträge (${ws.length})</summary>${ws.slice().reverse().map(x => `<button class="g-row link-row" data-act="editWeight" data-id="${x.id}"><span class="g-lbl">${fmtDate(keyToTs(x.date), { weekday: true })}</span><span class="g-val">${fmtW(x.kg, 1)}${icon('edit')}</span></button>`).join('')}</details>`
       : '<p class="hint">Trag dein Gewicht ein, dann siehst du hier deinen Verlauf.</p>'}
   </section>
 
@@ -164,7 +164,7 @@ function bodyHtml(d) {
     <div class="card-head"><h3>Körpermaße</h3><button class="btn tonal sm" data-act="addMeasure">${icon('plus')}Messen</button></div>
     ${lastMeasures.length ? `<div class="measure-grid">${lastMeasures.map(({ m, last, first: f }) => {
       const diff = f && f.date !== last.date ? last.value - f.value : null;
-      return `<div class="mg"><small>${m.name}</small><strong>${fmtDec(last.value, 1)}<em> ${m.unit || 'cm'}</em></strong>${diff != null ? `<span class="${diff <= 0 ? 'down' : 'up'}">${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmtDec(Math.abs(diff), 1)}</span>` : ''}</div>`;
+      return `<div class="mg"><small>${m.name}</small><strong>${fmtDec(m.unit ? last.value : toLen(last.value), 1)}<em> ${m.unit || lenU()}</em></strong>${diff != null ? `<span class="${diff <= 0 ? 'down' : 'up'}">${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmtDec(Math.abs(m.unit ? diff : toLen(diff)), 1)}</span>` : ''}</div>`;
     }).join('')}</div>
     <details class="hist"><summary>Alle Messungen (${d.measures.length})</summary>${d.measures.slice().sort((a, b) => b.date.localeCompare(a.date)).map(x => `<button class="g-row link-row" data-act="editMeasure" data-id="${x.id}"><span class="g-lbl">${fmtDate(keyToTs(x.date), { weekday: true })}</span><span class="g-val">${MEASURES.filter(m => x[m.id] != null).length} Werte${icon('edit')}</span></button>`).join('')}</details>`
     : '<p class="hint">Miss Taille, Brust, Arme oder Körperfett. Die Veränderung siehst du hier.</p>'}
@@ -192,7 +192,7 @@ function successHtml(d) {
   return `
   <section class="card success-hero">
     ${ring(earned / bd.length, { size: 96, stroke: 10, label: `${earned}`, sub: `von ${bd.length}` })}
-    <div><h3>Abzeichen</h3><p>${plural(stats.workouts, 'Training', 'Trainings')} · ${plural(stats.prCount, 'Rekord', 'Rekorde')} · ${fmtNum(stats.volume)} kg bewegt</p></div>
+    <div><h3>Abzeichen</h3><p>${plural(stats.workouts, 'Training', 'Trainings')} · ${plural(stats.prCount, 'Rekord', 'Rekorde')} · ${fmtNum(toW(stats.volume))} ${wU()} bewegt</p></div>
   </section>
 
   <section>
@@ -244,14 +244,14 @@ VIEWS.review = {
     </section>
     <div class="kpis">
       <div class="kpi"><span class="kpi-ic">${icon('clock')}</span><strong>${fmtDuration(r.cur.minutes * 60)}</strong><small>Trainingszeit</small>${delta(r.cur.minutes, r.prev.minutes, ' min')}</div>
-      <div class="kpi"><span class="kpi-ic">${icon('weight')}</span><strong>${fmtNum(r.cur.volume)} <em>kg</em></strong><small>Bewegte Kilos</small>${delta(r.cur.volume, r.prev.volume, ' kg')}</div>
-      <div class="kpi"><span class="kpi-ic">${icon('food')}</span><strong>${r.cur.kcalAvg != null ? fmtNum(r.cur.kcalAvg) : '–'} <em>kcal</em></strong><small>Ø pro Tag (${r.cur.foodDays} Tage)</small>${delta(r.cur.kcalAvg, r.prev.kcalAvg, ' kcal')}</div>
-      <div class="kpi"><span class="kpi-ic">${icon('scale')}</span><strong>${r.weight != null ? fmtDec(r.weight, 1) : '–'} <em>kg</em></strong><small>Gewicht</small>${r.weightDelta != null ? `<span class="dl ${r.weightDelta > 0 ? 'up' : r.weightDelta < 0 ? 'down' : 'eq'}">${r.weightDelta > 0 ? '+' : r.weightDelta < 0 ? '−' : '±'}${fmtDec(Math.abs(r.weightDelta), 1)} kg</span>` : ''}</div>
+      <div class="kpi"><span class="kpi-ic">${icon('weight')}</span><strong>${fmtNum(toW(r.cur.volume))} <em>${wU()}</em></strong><small>Bewegte Last</small>${delta(toW(r.cur.volume), toW(r.prev.volume), ' ' + wU())}</div>
+      <div class="kpi"><span class="kpi-ic">${icon('food')}</span><strong>${r.cur.kcalAvg != null ? fmtNum(r.cur.kcalAvg) : '–'} <em>kcal</em></strong><small>Ø pro Tag (${plural(r.cur.foodDays, 'Tag', 'Tage')})</small>${delta(r.cur.kcalAvg, r.prev.kcalAvg, ' kcal')}</div>
+      <div class="kpi"><span class="kpi-ic">${icon('scale')}</span><strong>${r.weight != null ? fmtW(r.weight, 1, false) : '–'} <em>${wU()}</em></strong><small>Gewicht</small>${r.weightDelta != null ? `<span class="dl ${r.weightDelta > 0 ? 'up' : r.weightDelta < 0 ? 'down' : 'eq'}">${r.weightDelta > 0 ? '+' : r.weightDelta < 0 ? '−' : '±'}${fmtW(Math.abs(r.weightDelta), 1)}</span>` : ''}</div>
     </div>
     <div class="facts">
       ${r.records.length ? fact('trophy', `<strong>${r.records.length} ${r.records.length === 1 ? 'neuer Rekord' : 'neue Rekorde'}</strong>: ${esc(r.records.slice(0, 3).map(x => `${x.name} (${x.value})`).join(', '))}`) : ''}
       ${r.topMuscles.length ? fact('muscle', `Am meisten trainiert: <strong>${esc(r.topMuscles.map(m => m.name).join(', '))}</strong>`) : ''}
-      ${r.cur.km ? fact('route', `<strong>${fmtDec(r.cur.km, 1)} km</strong> Ausdauer zurückgelegt`) : ''}
+      ${r.cur.km ? fact('route', `<strong>${fmtDist(r.cur.km, 1)}</strong> Ausdauer zurückgelegt`) : ''}
       ${r.cur.proteinAvg != null ? fact('food', `Im Schnitt <strong>${fmtNum(r.cur.proteinAvg)} g Eiweiß</strong> pro Tag gegessen`) : ''}
       ${fact('target', r.cur.workouts >= (d.settings.weeklyGoal || 3) ? `Wochenziel von ${d.settings.weeklyGoal || 3} Trainings <strong>erreicht</strong>. Stark!` : `Wochenziel: ${r.cur.workouts} von ${d.settings.weeklyGoal || 3} Trainings${isCurrent ? '. Die Woche läuft noch.' : '.'}`)}
     </div>

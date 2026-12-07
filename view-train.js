@@ -5,7 +5,9 @@ import {
   fmtDate, fmtNum, fmtDec, fmtDuration, fmtSec, parseNum, uid, generatePlan, PLAN_GOALS, LEVELS, EXERCISES, MUSCLES, exerciseById, allExercises,
   alternatives, equipmentFor, isAvailable, planParams, workoutStats, newRecords, allRecords, exerciseHistory, exerciseBests, muscleName,
   muscleSets, startOfWeek, addDays, pace, normalizeName, dayKey,
+  BASES, CATEGORIES, baseOf, musclesOf, SET_TYPES, isStufe, fmtW, wU, toW, fromW, fmtDist, distU, toDist, workoutKcal, weightOn,
 } from './core.js';
+import { figureBlock, mountFigures, hasFigure } from './figures.js';
 import { EQUIPMENT } from './data.js';
 import { icon } from './icons.js';
 import { esc, A, moreBtn, openSheet, closeSheet, sheetHead, segmented, toast, confirmDialog, numField, emptyState } from './ui.js';
@@ -28,7 +30,7 @@ export function entryText(e, ex) {
   if (ex.kind === 'cardio') return `${fmtNum(e.min || 20)} min`;
   if (ex.kind === 'time') return `${e.sets} × ${fmtSec(e.sec || 30)}`;
   const reps = e.repsMin === e.repsMax || !e.repsMax ? `${e.repsMin || ''}` : `${e.repsMin}–${e.repsMax}`;
-  return `${e.sets} × ${reps}${e.kg ? ` · ${fmtDec(e.kg, 2)} kg` : ''}`;
+  return `${e.sets} × ${reps}${e.kg ? ` · ${fmtW(e.kg)}` : ''}`;
 }
 
 const kindLabel = { weight: 'Gewicht × Wdh.', reps: 'Wiederholungen', time: 'Zeit', cardio: 'Ausdauer' };
@@ -92,7 +94,7 @@ export function workoutRow(w, d) {
   const prs = w.prCount || 0;
   return `<button class="w-row" data-act="openWorkoutDetail" data-id="${w.id}">
     <span class="w-date"><b>${new Date(w.start).getDate()}</b><small>${fmtDate(w.start, { year: false }).split(' ')[1]}</small></span>
-    <span class="w-txt"><strong>${esc(w.name || 'Training')}</strong><small>${fmtDuration(s.sec)}${s.volume ? ` · ${fmtNum(s.volume)} kg` : ''}${s.km ? ` · ${fmtDec(s.km, 2)} km` : ''}${s.sets && !s.km ? ` · ${s.sets} Sätze` : ''}</small></span>
+    <span class="w-txt"><strong>${esc(w.name || 'Training')}</strong><small>${fmtDuration(s.sec)}${s.volume ? ` · ${fmtNum(toW(s.volume))} ${wU()}` : ''}${s.km ? ` · ${fmtDist(s.km)}` : ''}${s.sets && !s.km ? ` · ${s.sets} Sätze` : ''}</small></span>
     ${prs ? `<span class="pr-badge">${icon('trophy')}${prs}</span>` : ''}${icon('chevronRight')}
   </button>`;
 }
@@ -155,7 +157,7 @@ function planEntrySheet(planId, dayId, i) {
       ${ex && (ex.kind === 'weight' || ex.kind === 'reps') ? `
         <label class="lbl">Wiederholungen (von – bis)</label>
         <div class="row2">${numField('pe-rmin', e.repsMin, { decimal: false, unit: 'von' })}${numField('pe-rmax', e.repsMax, { decimal: false, unit: 'bis' })}</div>` : ''}
-      ${ex && ex.kind === 'weight' ? `<label class="lbl">Zielgewicht <small>(optional, sonst schlägt die App vor)</small></label>${numField('pe-kg', e.kg, { unit: 'kg' })}` : ''}
+      ${ex && ex.kind === 'weight' ? `<label class="lbl">Zielgewicht <small>(optional, sonst schlägt die App vor)</small></label>${numField('pe-kg', e.kg != null ? Math.round(toW(e.kg) * 10) / 10 : e.kg, { unit: wU() })}` : ''}
       ${ex && ex.kind === 'time' ? `<label class="lbl">Dauer pro Satz</label>${numField('pe-sec', e.sec, { decimal: false, unit: 's' })}` : ''}
       ${ex && ex.kind === 'cardio' ? `<label class="lbl">Dauer</label>${numField('pe-min', e.min, { decimal: false, unit: 'min' })}` : ''}
       ${ex && ex.kind !== 'cardio' ? `<label class="lbl">Pause zwischen den Sätzen</label>${segmented('rest', restOpts.map(([v, l]) => [v, l]), restOpts.some(r => r[0] === e.rest) ? e.rest : 90)}` : ''}
@@ -179,7 +181,7 @@ function planEntrySheet(planId, dayId, i) {
         const n = id => { const el = root.querySelector(id); if (!el) return undefined; const v = parseNum(el.value); return isNaN(v) ? null : v; };
         const rmin = n('#pe-rmin'), rmax = n('#pe-rmax'), kg = n('#pe-kg'), sec = n('#pe-sec'), min = n('#pe-min');
         if (rmin !== undefined) { e.repsMin = rmin || 1; e.repsMax = Math.max(e.repsMin, rmax || e.repsMin); }
-        if (kg !== undefined) e.kg = kg;
+        if (kg !== undefined) e.kg = kg == null ? null : Math.round(fromW(kg) * 100) / 100;
         if (sec !== undefined) e.sec = sec || 30;
         if (min !== undefined) e.min = min || 20;
         e.note = root.querySelector('#pe-note').value.trim();
@@ -231,27 +233,56 @@ function planEntrySheet(planId, dayId, i) {
   });
 }
 
-/* ---------- Übungsauswahl ---------- */
+/* ---------- Übungsauswahl: Kategorie → Grundübung → Variante ---------- */
+
+const eqName = x => (EQUIPMENT.find(q => q.id === x) || { name: x === 'machine' ? 'Gerät' : x === 'cable' ? 'Kabelzug' : x }).name;
+const eqText = e => e.eq.length ? e.eq.map(eqName).join(', ') : 'ohne Geräte';
+const lvlText = l => l >= 3 ? 'Profi' : l === 2 ? 'Fortgeschritten' : '';
 
 export function exercisePicker({ title = 'Übung wählen', equipment = null, suggestions = [], onPick }) {
   const d = store.get();
-  let muscle = 'all', query = '', onlyAvail = !!equipment;
+  let cat = 'all', query = '', onlyAvail = !!equipment, base = null;
+  const avail = e => !onlyAvail || !equipment || e.custom || isAvailable(e, equipment);
+  const row = (e, label, sub) => `<button class="pick-ex" data-ex="${e.id}"><span class="pe-txt"><strong>${esc(label || e.name)}</strong><small>${esc(sub || eqText(e))}${lvlText(e.lvl) ? ' · ' + lvlText(e.lvl) : ''}</small></span></button>`;
   const list = () => {
     const q = normalizeName(query);
-    let all = allExercises(d.customExercises);
-    if (onlyAvail && equipment) all = all.filter(e => isAvailable(e, equipment) || e.custom);
-    if (muscle !== 'all') all = all.filter(e => muscle === 'cardio' ? e.kind === 'cardio' : e.m.includes(muscle));
-    if (q) all = all.filter(e => normalizeName(e.name).includes(q));
-    const sug = !q && muscle === 'all' ? suggestions : [];
-    const rest = all.filter(e => !sug.includes(e)).sort((a, b) => a.name.localeCompare(b.name, 'de'));
-    const row = e => `<button class="pick-ex" data-ex="${e.id}"><strong>${esc(e.name)}</strong><small>${esc(e.m.map(muscleName).join(', '))}${e.eq.length ? ' · ' + e.eq.map(x => (EQUIPMENT.find(q => q.id === x) || { name: x === 'machine' ? 'Gerät' : 'Kabelzug' }).name).join(', ') : ' · ohne Geräte'}</small></button>`;
-    return (sug.length ? `<p class="lbl">Passende Alternativen</p>${sug.map(row).join('')}<p class="lbl">Alle Übungen</p>` : '') + (rest.length ? rest.map(row).join('') : '<p class="hint pad">Keine passende Übung. Leg unten eine eigene an.</p>');
+    const all = allExercises(store.get().customExercises).filter(avail);
+    // Suche: flach über alle Varianten
+    if (q) {
+      const hits = all.filter(e => normalizeName(e.name).includes(q) || (e.base && normalizeName(baseOf(e).name).includes(q)));
+      return hits.length ? hits.sort((a, b) => a.name.localeCompare(b.name, 'de')).map(e => row(e)).join('') : '<p class="hint pad">Keine passende Übung. Leg unten eine eigene an.</p>';
+    }
+    // Varianten einer Grundübung
+    if (base) {
+      const b = BASES.find(x => x.id === base);
+      const vars = all.filter(e => e.base === base);
+      return `<button class="pick-back" data-back>${icon('chevronLeft')}${esc(cat === 'all' ? 'Alle Übungen' : CATEGORIES.find(c => c.id === cat).name)}</button>
+        <div class="pick-base-head"><strong>${esc(b.name)}</strong><small>${esc(musclesOf(b.m).map(muscleName).join(', '))}</small></div>
+        <p class="lbl">Variante wählen</p>
+        ${vars.map(e => row(e, e.variant, musclesOf(e.m).map(muscleName).join(', '))).join('')}`;
+    }
+    const sug = cat === 'all' ? suggestions.filter(avail) : [];
+    let out = sug.length ? `<p class="lbl">Passende Alternativen</p>${sug.map(e => row(e)).join('')}<p class="lbl">Alle Übungen</p>` : '';
+    if (cat === 'custom') {
+      const cust = all.filter(e => e.custom);
+      return cust.length ? cust.map(e => row(e)).join('') : '<p class="hint pad">Noch keine eigenen Übungen.</p>';
+    }
+    const bases = BASES.filter(b => cat === 'all' || b.cat === cat)
+      .map(b => ({ b, vars: all.filter(e => e.base === b.id) })).filter(x => x.vars.length)
+      .sort((x, y) => x.b.name.localeCompare(y.b.name, 'de'));
+    out += bases.map(({ b, vars }) => vars.length === 1
+      ? row(vars[0], b.name)
+      : `<button class="pick-ex pick-base" data-base="${b.id}"><span class="pe-txt"><strong>${esc(b.name)}</strong><small>${esc(musclesOf(b.m).map(muscleName).join(', '))} · ${vars.length} Varianten</small></span>${icon('chevronRight')}</button>`).join('');
+    if (cat === 'all') out += all.filter(e => e.custom).map(e => row(e)).join('');
+    return out || '<p class="hint pad">Keine passende Übung. Leg unten eine eigene an.</p>';
   };
+  const hasCustom = (d.customExercises || []).length > 0;
+  const cats = [['all', 'Alle'], ...CATEGORIES.map(c => [c.id, c.name]), ...(hasCustom ? [['custom', 'Eigene']] : [])];
   openSheet(`
     ${sheetHead(title, { cancel: 'Abbrechen' })}
     <div class="form">
       <div class="search">${icon('search')}<input class="input" id="ex-q" placeholder="Übung suchen" autocomplete="off"></div>
-      <div class="chips hscroll-chips" data-noswipe>${[['all', 'Alle'], ...MUSCLES.map(m => [m.id, m.name]), ['cardio', 'Ausdauer']].map(([id, n]) => `<button class="chip ${id === muscle ? 'on' : ''}" data-m="${id}">${esc(n)}</button>`).join('')}</div>
+      <div class="chips hscroll-chips" data-noswipe>${cats.map(([id, n]) => `<button class="chip ${id === cat ? 'on' : ''}" data-c="${id}">${esc(n)}</button>`).join('')}</div>
       ${equipment ? `<label class="check-row"><input type="checkbox" id="ex-avail" checked> Nur Übungen mit meinen Geräten</label>` : ''}
       <div id="ex-list" class="ex-list">${list()}</div>
       <button class="btn tonal" data-s="custom">${icon('plus')}Eigene Übung anlegen</button>
@@ -259,12 +290,16 @@ export function exercisePicker({ title = 'Übung wählen', equipment = null, sug
     tall: true,
     onMount(root, entry) {
       const box = root.querySelector('#ex-list');
-      root.querySelector('#ex-q').addEventListener('input', ev => { query = ev.target.value; box.innerHTML = list(); });
+      const redraw = () => { box.innerHTML = list(); };
+      root.querySelector('#ex-q').addEventListener('input', ev => { query = ev.target.value; redraw(); });
       const av = root.querySelector('#ex-avail');
-      if (av) av.addEventListener('change', () => { onlyAvail = av.checked; box.innerHTML = list(); });
+      if (av) av.addEventListener('change', () => { onlyAvail = av.checked; redraw(); });
       root.addEventListener('click', ev => {
-        const m = ev.target.closest('[data-m]');
-        if (m) { muscle = m.dataset.m; root.querySelectorAll('[data-m]').forEach(c => c.classList.toggle('on', c === m)); box.innerHTML = list(); return; }
+        const c = ev.target.closest('[data-c]');
+        if (c) { cat = c.dataset.c; base = null; root.querySelectorAll('[data-c]').forEach(x => x.classList.toggle('on', x === c)); redraw(); return; }
+        const b = ev.target.closest('[data-base]');
+        if (b) { base = b.dataset.base; redraw(); box.closest('.sheet-body, .sheet')?.scrollTo?.({ top: 0 }); return; }
+        if (ev.target.closest('[data-back]')) { base = null; redraw(); return; }
         const p = ev.target.closest('[data-ex]');
         if (p) { closeSheet(entry); onPick(exerciseById(p.dataset.ex, store.get().customExercises)); return; }
         if (ev.target.closest('[data-s="custom"]')) {
@@ -417,19 +452,29 @@ VIEWS.exercise = {
     if (!ex) return `<header class="page-head sub"><button class="back" data-act="back">${icon('chevronLeft')}Zurück</button></header><p class="hint">Übung nicht gefunden.</p>`;
     const hist = exerciseHistory(id, d.workouts);
     const b = exerciseBests(id, d.workouts);
-    const val = h => ex.kind === 'weight' ? h.e1rm : ex.kind === 'reps' ? h.maxReps : ex.kind === 'time' ? h.maxSec : (h.maxKm || h.maxMin);
-    const unit = ex.kind === 'weight' ? 'kg' : ex.kind === 'reps' ? 'Wdh.' : ex.kind === 'time' ? 's' : (b.maxKm ? 'km' : 'min');
-    const chartLabel = ex.kind === 'weight' ? 'Geschätztes Maximum (1 Wdh.)' : ex.kind === 'reps' ? 'Meiste Wiederholungen' : ex.kind === 'time' ? 'Längste Zeit' : 'Strecke / Dauer';
+    const base = baseOf(ex);
+    const stOnly = ex.kind === 'weight' && !b.maxKg && b.maxStufe > 0;
+    const val = h => ex.kind === 'weight' ? (stOnly ? h.maxStufe : toW(h.e1rm)) : ex.kind === 'reps' ? h.maxReps : ex.kind === 'time' ? h.maxSec : (h.maxKm ? toDist(h.maxKm) : h.maxMin);
+    const unit = ex.kind === 'weight' ? (stOnly ? 'Stufe' : wU()) : ex.kind === 'reps' ? 'Wdh.' : ex.kind === 'time' ? 's' : (b.maxKm ? distU() : 'min');
+    const chartLabel = ex.kind === 'weight' ? (stOnly ? 'Höchste Stufe' : 'Geschätztes Maximum (1 Wdh.)') : ex.kind === 'reps' ? 'Meiste Wiederholungen' : ex.kind === 'time' ? 'Längste Zeit' : 'Strecke / Dauer';
     const kpi = (ic, v, l) => `<div class="kpi"><span class="kpi-ic">${icon(ic)}</span><strong>${v}</strong><small>${l}</small></div>`;
+    const wv = kg => `${fmtW(kg, 2, false)} <em>${wU()}</em>`;
+    const siblings = base && base.variants.length > 1 ? base.variants.filter(v => v.id !== ex.id) : [];
     return `
     <header class="page-head sub"><button class="back" data-act="back">${icon('chevronLeft')}Zurück</button></header>
-    <header class="page-head"><div><p class="eyebrow">${esc(ex.m.map(muscleName).join(' · '))}</p><h1 class="${ex.name.length > 18 ? 'long' : ''}">${esc(ex.name)}</h1></div></header>
+    <header class="page-head"><div><p class="eyebrow">${esc(musclesOf(ex.m).map(muscleName).join(' · '))}</p><h1 class="${ex.name.length > 18 ? 'long' : ''}">${esc(ex.name)}</h1></div></header>
+    ${hasFigure(ex) || base ? `<section class="card ex-how" data-figs>
+      ${figureBlock(ex)}
+      ${base ? `<p class="lbl">So geht’s</p><ol class="steps">${base.desc.map(t => `<li>${esc(t)}</li>`).join('')}</ol>` : ''}
+    </section>` : ''}
+    ${siblings.length ? `<section><div class="sec-head"><h2>Andere Varianten</h2></div><div class="chips wrap">${siblings.map(v => `<button class="chip" data-act="openExercise" data-id="${v.id}">${esc(v.label)}</button>`).join('')}</div></section>` : ''}
     ${b.sessions ? `
     <div class="kpis">
-      ${ex.kind === 'weight' ? kpi('trophy', `${fmtDec(b.maxKg, 2)} <em>kg</em>`, `Höchstes Gewicht (× ${b.maxKgReps})`) + kpi('bolt', `${fmtDec(b.e1rm, 1)} <em>kg</em>`, 'Geschätztes Maximum') + kpi('weight', `${fmtNum(b.maxVolume)} <em>kg</em>`, 'Meiste Kilos in einem Training') : ''}
-      ${ex.kind === 'reps' ? kpi('trophy', `${b.maxReps}`, 'Meiste Wdh. in einem Satz') + (b.maxKg ? kpi('weight', `${fmtDec(b.maxKg, 2)} <em>kg</em>`, 'Zusatzgewicht') : '') : ''}
+      ${ex.kind === 'weight' && b.maxKg ? kpi('trophy', wv(b.maxKg), `Höchstes Gewicht (× ${b.maxKgReps})`) + kpi('bolt', wv(b.e1rm), 'Geschätztes Maximum') + kpi('weight', `${fmtNum(toW(b.maxVolume))} <em>${wU()}</em>`, 'Meiste Last in einem Training') : ''}
+      ${ex.kind === 'weight' && b.maxStufe ? kpi('trophy', `Stufe ${fmtDec(b.maxStufe, 1)}`, `Höchste Stufe (× ${b.maxStufeReps})`) : ''}
+      ${ex.kind === 'reps' ? kpi('trophy', `${b.maxReps}`, 'Meiste Wdh. in einem Satz') + (b.maxKg ? kpi('weight', wv(b.maxKg), 'Zusatzgewicht') : '') : ''}
       ${ex.kind === 'time' ? kpi('trophy', fmtSec(b.maxSec), 'Längste Zeit') : ''}
-      ${ex.kind === 'cardio' ? kpi('route', `${fmtDec(b.maxKm, 2)} <em>km</em>`, 'Längste Strecke') + kpi('clock', `${fmtNum(b.maxMin)} <em>min</em>`, 'Längste Dauer') : ''}
+      ${ex.kind === 'cardio' ? kpi('route', `${fmtDist(b.maxKm, 2, false)} <em>${distU()}</em>`, 'Längste Strecke') + kpi('clock', `${fmtNum(b.maxMin)} <em>min</em>`, 'Längste Dauer') + (b.maxCardioStufe ? kpi('bolt', `Stufe ${fmtDec(b.maxCardioStufe, 1)}`, 'Höchste Stufe') : '') : ''}
       ${kpi('calendar', fmtNum(b.sessions), b.sessions === 1 ? 'Training' : 'Trainings')}
     </div>
     ${hist.length > 1 ? `<section class="card"><div class="card-head"><h3>${chartLabel}</h3></div>${lineChart(hist.map(h => ({ x: h.date, y: val(h) })), { unit, decimals: 1 })}</section>` : ''}
@@ -437,17 +482,21 @@ VIEWS.exercise = {
       <div class="sec-head"><h2>Alle Einheiten</h2></div>
       <div class="card list-card">${hist.slice().reverse().map(h => `<button class="hist-row" data-act="openWorkoutDetail" data-id="${h.workoutId}">
         <span class="hr-date">${fmtDate(h.date, { weekday: true })}</span>
-        <span class="hr-sets">${h.sets.map(s => setText(s, ex)).join(' · ')}</span></button>`).join('')}</div>
+        <span class="hr-sets">${h.sets.map(s => esc(setText(s, ex, h.stufe))).join(' · ')}</span></button>`).join('')}</div>
     </section>` : emptyState('stats', 'Noch keine Einheiten', 'Sobald du diese Übung in einem Training einträgst, siehst du hier Verlauf und Rekorde.')}
-    <p class="hint center">${kindLabel[ex.kind]}${ex.eq.length ? ' · ' + ex.eq.map(x => (EQUIPMENT.find(q => q.id === x) || { name: x === 'machine' ? 'Gerät im Studio' : 'Kabelzug' }).name).join(', ') : ' · ohne Geräte'}</p>`;
+    <p class="hint center">${kindLabel[ex.kind]} · ${esc(eqText(ex))}</p>`;
   },
+  mount(root) { mountFigures(root); },
 };
 
-export function setText(s, ex) {
-  if (ex.kind === 'time') return fmtSec(s.sec);
-  if (ex.kind === 'cardio') return [s.min ? `${fmtNum(s.min)} min` : '', s.km ? `${fmtDec(s.km, 2)} km` : '', pace(s.min, s.km) || ''].filter(Boolean).join(' · ');
-  if (ex.kind === 'reps') return `${s.reps || 0}${s.kg ? ` (+${fmtDec(s.kg, 2)} kg)` : ''}`;
-  return `${fmtDec(s.kg || 0, 2)} × ${s.reps || 0}`;
+/** Ein Satz als Text. stufe: Eintrag in Stufen; short: ohne Einheit und Satzart (für enge Spalten) */
+export function setText(s, ex, stufe = false, { short = false } = {}) {
+  const tp = !short && s.t && SET_TYPES[s.t] ? `${SET_TYPES[s.t].name}: ` : '';
+  if (ex.kind === 'time') return tp + fmtSec(s.sec);
+  if (ex.kind === 'cardio') return [s.min ? `${fmtNum(s.min)} min` : '', s.km ? fmtDist(s.km, 2, !short) : '', s.stufe ? `Stufe ${fmtDec(s.stufe, 1)}` : '', short ? '' : pace(s.min, s.km) || ''].filter(Boolean).join(' · ');
+  if (ex.kind === 'reps') return `${tp}${s.reps || 0}${s.kg ? ` (+${fmtW(s.kg, 2, !short)})` : ''}`;
+  if (stufe) return `${tp}${short ? 'St. ' : 'Stufe '}${fmtDec(s.kg || 0, 1)} × ${s.reps || 0}`;
+  return `${tp}${fmtW(s.kg || 0, 2, !short)} × ${s.reps || 0}`;
 }
 
 /* ---------- Training im Verlauf ---------- */
@@ -459,6 +508,7 @@ VIEWS.workoutDetail = {
     if (!w) return `<header class="page-head sub"><button class="back" data-act="back">${icon('chevronLeft')}Zurück</button></header><p class="hint">Training nicht gefunden.</p>`;
     const s = workoutStats(w);
     const prs = newRecords(w, d.workouts, d.customExercises);
+    const kcal = workoutKcal(w, weightOn(d.weights, dayKey(w.start)), d.customExercises);
     const kpi = (ic, v, l) => `<div class="kpi"><span class="kpi-ic">${icon(ic)}</span><strong>${v}</strong><small>${l}</small></div>`;
     return `
     <header class="page-head sub"><button class="back" data-act="back">${icon('chevronLeft')}Zurück</button>
@@ -466,16 +516,16 @@ VIEWS.workoutDetail = {
     <header class="page-head"><div><p class="eyebrow">${fmtDate(w.start, { weekday: true, long: true })}</p><h1 class="${(w.name || '').length > 18 ? 'long' : ''}">${esc(w.name || 'Training')}</h1></div></header>
     <div class="kpis">
       ${kpi('clock', fmtDuration(s.sec), 'Dauer')}
-      ${s.volume ? kpi('weight', `${fmtNum(s.volume)} <em>kg</em>`, 'Bewegte Kilos') : kpi('layers', fmtNum(s.sets), 'Sätze')}
-      ${s.km ? kpi('route', `${fmtDec(s.km, 2)} <em>km</em>`, 'Strecke') : kpi('dumbbell', fmtNum(s.exercises), 'Übungen')}
-      ${kpi('trophy', fmtNum(prs.length), prs.length === 1 ? 'Rekord' : 'Rekorde')}
+      ${s.volume ? kpi('weight', `${fmtNum(toW(s.volume))} <em>${wU()}</em>`, 'Bewegte Last') : kpi('layers', fmtNum(s.sets), 'Sätze')}
+      ${s.km ? kpi('route', `${fmtDist(s.km, 2, false)} <em>${distU()}</em>`, 'Strecke') : kpi('dumbbell', fmtNum(s.exercises), 'Übungen')}
+      ${kpi('flame', `≈ ${fmtNum(kcal)} <em>kcal</em>`, 'Verbrannt (geschätzt)')}
     </div>
     ${prs.length ? `<section class="card pr-card">${prs.map(r => `<div class="pr-line">${icon('trophy')}<span><strong>${esc(r.name)}</strong><small>${esc(r.label)}: ${esc(r.value)}</small></span></div>`).join('')}</section>` : ''}
     ${w.entries.filter(e => e.sets.some(x => x.done)).map(e => {
       const ex = exerciseById(e.exId, d.customExercises) || { name: 'Übung', kind: 'weight', m: [] };
       return `<section class="card wd-ex">
         <button class="wd-ex-head" data-act="openExercise" data-id="${e.exId}"><strong>${esc(ex.name)}</strong>${icon('chevronRight')}</button>
-        <ol class="set-list">${e.sets.filter(x => x.done).map(x => `<li>${esc(setText(x, ex))}</li>`).join('')}</ol>
+        <ol class="set-list">${e.sets.filter(x => x.done).map(x => `<li class="${x.t ? 'st-' + x.t : ''}">${esc(setText(x, ex, isStufe(e)))}</li>`).join('')}</ol>
       </section>`;
     }).join('')}
     ${w.note ? `<section class="card"><p>${esc(w.note)}</p></section>` : ''}`;

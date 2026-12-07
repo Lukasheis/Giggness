@@ -3,7 +3,7 @@ import * as store from './store.js';
 import {
   greeting, fmtDate, fmtNum, fmtDec, fmtClock, dayKey, WEEKDAYS, WEEKDAYS_SHORT, MONTHS, quoteOfDay, backupDue, pendingChanges, APP_VERSION,
   energy, latestWeight, sumNutrients, weekStreak, startOfWeek, addDays, goalCurrent, goalProgress, goalTitle, reviewWeekFor, isoWeek,
-  exerciseById, keyToTs,
+  exerciseById, keyToTs, fmtW, wU, goalUnit, burnedOn,
 } from './core.js';
 import { icon } from './icons.js';
 import { esc, A, moreBtn, progressBar } from './ui.js';
@@ -22,7 +22,9 @@ VIEWS.today = {
     const key = dayKey(now);
     const w = latestWeight(d.weights);
     const en = w ? energy(d.profile, w.kg, now) : null;
-    const target = d.profile.kcalOverride || (en && en.target) || null;
+    const burned = burnedOn(d, key);
+    const baseTarget = d.profile.kcalOverride || (en && en.target) || null;
+    const target = baseTarget && d.settings.addTrainingKcal ? baseTarget + burned : baseTarget;
     const eaten = sumNutrients(d.foodLog.filter(e => e.date === key));
     const ws = weekStreak(d.workouts, d.settings.weeklyGoal || 3, now);
     const monday = new Date(startOfWeek(now));
@@ -55,7 +57,7 @@ VIEWS.today = {
 
     ${a ? `<button class="banner live" data-act="openWorkout">
         <span class="pulse"></span><span><strong>Training läuft</strong><small>${esc(a.name)}</small></span>
-        <span class="live-clock" data-live-clock>${fmtClock((now - a.start) / 1000)}</span></button>` : ''}
+        <span class="live-clock" data-live-clock>${a.start ? fmtClock((now - a.start) / 1000) : 'bereit'}</span></button>` : ''}
 
     <section class="motto">
       <div class="motto-blobs"><i></i><i></i></div>
@@ -83,6 +85,7 @@ VIEWS.today = {
         <h3>Ernährung heute</h3>
         <p>${target ? (eaten.kcal <= target ? `Noch <b>${fmtNum(target - eaten.kcal)}</b> kcal übrig` : `<b>${fmtNum(eaten.kcal - target)}</b> kcal über dem Ziel`) : 'Kalorien heute'}</p>
         ${macroMini(eaten, en)}
+        ${burned ? `<p class="burn-line">${icon('flame')}<span>≈ ${fmtNum(burned)} kcal Training${d.settings.addTrainingKcal && baseTarget ? ' · im Ziel' : ''}</span></p>` : ''}
       </div>
     </section>
 
@@ -103,7 +106,7 @@ VIEWS.today = {
     <section class="card weight-card">
       <div class="wc-main">
         <span class="kpi-ic">${icon('scale')}</span>
-        <div><small>Gewicht</small><strong>${w ? `${fmtDec(w.kg, 1)} <em>kg</em>` : '–'}</strong>
+        <div><small>Gewicht</small><strong>${w ? `${fmtW(w.kg, 1, false)} <em>${wU()}</em>` : '–'}</strong>
         ${w ? `<span class="muted">${fmtDate(keyToTs(w.date), { year: false })}${weightDelta(d.weights)}</span>` : '<span class="muted">Noch nichts eingetragen</span>'}</div>
       </div>
       <button class="btn tonal sm" data-act="addWeight">${icon('plus')}Eintragen</button>
@@ -126,7 +129,7 @@ VIEWS.today = {
       const tick = () => {
         const a = store.get().activeWorkout;
         if (!a || !document.body.contains(clock)) return clearInterval(iv);
-        clock.textContent = fmtClock((Date.now() - a.start) / 1000);
+        clock.textContent = a.start ? fmtClock((Date.now() - a.start) / 1000) : 'bereit';
       };
       const iv = setInterval(tick, 1000);
     }
@@ -146,14 +149,15 @@ function weightDelta(weights) {
   const ref = sorted.filter(x => keyToTs(x.date) <= cut).pop() || sorted[0];
   if (ref === last) return '';
   const diff = last.kg - ref.kg;
-  return ` · ${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmtDec(Math.abs(diff), 1)} kg seit ${fmtDate(keyToTs(ref.date), { year: false })}`;
+  return ` · ${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${fmtW(Math.abs(diff), 1)} seit ${fmtDate(keyToTs(ref.date), { year: false })}`;
 }
 
 export function goalRow(g, d, now = Date.now()) {
   const cur = goalCurrent(g, d, now);
   const gp = goalProgress(g, cur, now);
-  const unit = g.kind === 'weekly' ? '' : g.kind === 'bodyfat' ? ' %' : g.kind === 'measure' ? ' cm' : ' kg';
-  const sub = cur == null ? 'Noch kein Wert' : g.kind === 'weekly' ? `${cur} von ${g.target} diese Woche` : gp.done ? 'Geschafft!' : `Aktuell ${fmtDec(cur, 1)}${unit} · noch ${fmtDec(gp.remaining, 1)}${unit}`;
+  const u = goalUnit(g);
+  const unit = u.unit ? ' ' + u.unit : '';
+  const sub = cur == null ? 'Noch kein Wert' : g.kind === 'weekly' ? `${cur} von ${g.target} diese Woche` : gp.done ? 'Geschafft!' : `Aktuell ${fmtDec(u.to(cur), 1)}${unit} · noch ${fmtDec(u.to(gp.remaining), 1)}${unit}`;
   return `<button class="goal-row ${gp.done ? 'done' : ''}" data-act="editGoal" data-id="${g.id}">
     <div class="gr-top"><strong>${esc(goalTitle(g, d.customExercises))}</strong><span>${Math.round(gp.progress * 100)} %</span></div>
     ${progressBar(gp.progress)}

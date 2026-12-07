@@ -1,10 +1,10 @@
 // sw.js – network-first: bei Netz immer die neueste Version, offline aus dem Cache.
 // Bei JEDEM Update die Nummer im Cache-Namen hochzählen!
-const CACHE = 'giggness-v1';
+const CACHE = 'giggness-v2';
 
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png',
-  'app.js', 'core.js', 'data.js', 'store.js', 'ui.js', 'icons.js', 'nav.js', 'theme.js', 'charts.js',
+  'app.js', 'core.js', 'data.js', 'exercises.js', 'figures.js', 'store.js', 'ui.js', 'icons.js', 'nav.js', 'theme.js', 'charts.js',
   'sheets.js', 'body.js', 'workout.js', 'view-today.js', 'view-food.js', 'view-train.js',
   'view-progress.js', 'view-more.js',
 ];

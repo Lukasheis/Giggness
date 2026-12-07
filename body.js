@@ -1,11 +1,13 @@
 // body.js – Gewicht, Körpermaße, Körperbilder mit PIN-Sperre und Vorher/Nachher-Vergleich
 import * as store from './store.js';
-import { dayKey, keyToTs, fmtDate, fmtDec, parseNum, uid, hashPin, isValidPin, MEASURES, latestWeight, latestMeasure, relDay } from './core.js';
+import { dayKey, keyToTs, fmtDate, fmtDec, parseNum, uid, hashPin, isValidPin, MEASURES, latestWeight, latestMeasure, relDay, fmtW, wU, toW, fromW, lenU, toLen, fromLen } from './core.js';
 import { icon } from './icons.js';
 import { esc, A, openSheet, closeSheet, sheetHead, segmented, toast, confirmDialog, numField, pickFile, hydratePhotos } from './ui.js';
 import { VIEWS, nav, render } from './nav.js';
 
 /* ---------- Gewicht ---------- */
+
+const r1 = v => v == null ? v : Math.round(v * 10) / 10;
 
 export function weightSheet(id = null) {
   const d = store.get();
@@ -14,7 +16,7 @@ export function weightSheet(id = null) {
   openSheet(`
     ${sheetHead(ex ? 'Gewicht bearbeiten' : 'Gewicht eintragen', { action: 'x', actionLabel: 'Sichern' })}
     <div class="form">
-      <div class="big-num">${numField('w-kg', ex ? ex.kg : (last ? last.kg : ''), { unit: 'kg', placeholder: '75,0' })}</div>
+      <div class="big-num">${numField('w-kg', ex ? r1(toW(ex.kg)) : (last ? r1(toW(last.kg)) : ''), { unit: wU(), placeholder: wU() === 'lb' ? '165,0' : '75,0' })}</div>
       <div class="chips center-chips">${[-0.5, -0.1, 0.1, 0.5].map(v => `<button class="chip" data-step="${v}">${v > 0 ? '+' : '−'}${fmtDec(Math.abs(v), 1)}</button>`).join('')}</div>
       <label class="lbl" for="w-date">Datum</label>
       <input id="w-date" class="input" type="date" value="${ex ? ex.date : dayKey(Date.now())}" max="${dayKey(Date.now())}">
@@ -29,7 +31,7 @@ export function weightSheet(id = null) {
         if (e.target.closest('[data-s="del"]')) { store.remove('weights', ex.id); closeSheet(entry); toast('Gelöscht', { icon: 'trash' }); return; }
         if (!e.target.closest('[data-act="x"]')) return;
         e.stopPropagation();
-        const kg = parseNum(inp.value);
+        const kg = Math.round(fromW(parseNum(inp.value)) * 100) / 100;
         if (isNaN(kg) || kg < 20 || kg > 400) { toast('Bitte ein gültiges Gewicht eingeben', { icon: 'info' }); return; }
         const date = root.querySelector('#w-date').value || dayKey(Date.now());
         store.update(dd => {
@@ -40,7 +42,7 @@ export function weightSheet(id = null) {
           }
         });
         closeSheet(entry);
-        toast(`${fmtDec(kg, 1)} kg gespeichert`);
+        toast(`${fmtW(kg, 1)} gespeichert`);
       });
     },
   });
@@ -59,7 +61,7 @@ export function measureSheet(id = null) {
       <p class="hint">Trag nur ein, was du gemessen hast. Grau steht dein letzter Wert.</p>
       <div class="row2">${MEASURES.map(m => {
         const last = latestMeasure(d.measures, m.id);
-        return `<div><label class="lbl" for="m-${m.id}">${m.name}</label>${numField('m-' + m.id, ex ? ex[m.id] : '', { unit: m.unit || 'cm', placeholder: last ? fmtDec(last.value, 1) : '' })}</div>`;
+        return `<div><label class="lbl" for="m-${m.id}">${m.name}</label>${numField('m-' + m.id, ex && ex[m.id] != null ? (m.unit ? ex[m.id] : r1(toLen(ex[m.id]))) : '', { unit: m.unit || lenU(), placeholder: last ? fmtDec(m.unit ? last.value : toLen(last.value), 1) : '' })}</div>`;
       }).join('')}</div>
       <div class="note">${icon('info')}<span>Messen: Taille auf Höhe des Nabels, Hüfte an der breitesten Stelle, Arm und Oberschenkel an der dicksten Stelle, immer locker und entspannt.</span></div>
       ${ex ? `<button class="btn ghost danger" data-s="del">${icon('trash')}Eintrag löschen</button>` : ''}
@@ -71,7 +73,7 @@ export function measureSheet(id = null) {
         if (!e.target.closest('[data-act="x"]')) return;
         e.stopPropagation();
         const vals = {};
-        for (const m of MEASURES) { const v = parseNum(root.querySelector('#m-' + m.id).value); if (!isNaN(v) && v > 0) vals[m.id] = v; }
+        for (const m of MEASURES) { const v = parseNum(root.querySelector('#m-' + m.id).value); if (!isNaN(v) && v > 0) vals[m.id] = m.unit ? v : Math.round(fromLen(v) * 10) / 10; }
         if (!Object.keys(vals).length) { toast('Bitte mindestens einen Wert eingeben', { icon: 'info' }); return; }
         const date = root.querySelector('#m-date').value || dayKey(Date.now());
         if (ex) store.update(dd => { const x = dd.measures.find(y => y.id === ex.id); for (const m of MEASURES) delete x[m.id]; Object.assign(x, vals, { date }); });
@@ -270,7 +272,7 @@ VIEWS.compare = {
     if (list.length < 2) return `<header class="page-head sub"><button class="back" data-act="back">${icon('chevronLeft')}Zurück</button></header><p class="hint">Für den Vergleich braucht es mindestens zwei Bilder derselben Ansicht.</p>`;
     let a = list.find(p => p.id === cmp.a) || list[0];
     let b = list.find(p => p.id === cmp.b) || list[list.length - 1];
-    const wAt = key => { const w = d.weights.filter(x => x.date <= key).sort((x, y) => x.date.localeCompare(y.date)).pop(); return w ? `${fmtDec(w.kg, 1)} kg` : ''; };
+    const wAt = key => { const w = d.weights.filter(x => x.date <= key).sort((x, y) => x.date.localeCompare(y.date)).pop(); return w ? fmtW(w.kg, 1) : ''; };
     const days = Math.round((keyToTs(b.date) - keyToTs(a.date)) / 86400000);
     return `
     <header class="page-head sub"><button class="back" data-act="back">${icon('chevronLeft')}Bilder</button></header>
